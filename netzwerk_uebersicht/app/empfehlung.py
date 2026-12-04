@@ -8,7 +8,7 @@ from analyse import FRITZ_TIPP, _dauer, anzeigename, fest_art
 from netzplan import Netzplan
 
 FENSTER_S = 7 * 86400        # so weit zurück wird geschaut, wie oft ein Gerät normalerweise da ist
-MIN_BEOBACHTET_S = 6 * 3600  # erst ab so viel Beobachtung wird ein Gerät bewertet
+MIN_BEOBACHTET_S = 3 * 3600  # erst ab so viel Beobachtung wird ein Gerät bewertet
 DAUERHAFT_AB = 0.8           # Anteil online, ab dem ein Gerät als „normalerweise immer da“ gilt
 WECHSEL_TAGE = 14
 
@@ -122,7 +122,7 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
         if e["kind"] == "ip_wechsel" and e["ts"] >= now - WECHSEL_TAGE * 86400:
             wechsel[e["mac"]] = wechsel.get(e["mac"], 0) + 1
     verloren = {e["other_mac"] for e in events if e.get("active") and e["kind"] == "uebernahme"}
-    fest_belegt = {g["last_ip"] for g in geraete if g.get("last_ip") and fest_art(g) == "am_geraet"
+    fest_belegt = {g["last_ip"] for g in geraete if g.get("last_ip") and fest_art(g) in ("am_geraet", "unklar")
                    and g["status"] != "verschwunden"}
     online_ips = {g["last_ip"] for g in geraete if g.get("last_ip") and g["status"] == "online"}
     alle_ips = {g["last_ip"] for g in geraete if g.get("last_ip")}
@@ -140,7 +140,7 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
         if g["mac"] in verloren:
             gruende.append("seine bisherige IP hat ein anderes Gerät bekommen, während es schlief")
         if g["status"] == "online" and g.get("last_ip") in fest_belegt:
-            gruende.append(f"sitzt auf {g['last_ip']}, die bei einem anderen Gerät fest eingetragen ist")
+            gruende.append(f"sitzt auf {g['last_ip']}, die bei einem anderen Gerät (vermutlich) fest eingetragen ist")
         if g.get("wiederkehrend") and not gruende:
             gruende.append("schläft regelmäßig und kann dabei seine IP verlieren")
         if not gruende:
@@ -152,7 +152,7 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
             wie = f"In der FRITZ!Box bei {name} „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken. Es behält dann {ip}."
         else:
             ziel = freie.pop(0) if freie else None
-            grund_ip = (f"{ip} ist bei einem anderen Gerät fest eingetragen" if ip in fest_belegt
+            grund_ip = (f"{ip} ist bei einem anderen Gerät (vermutlich) fest eingetragen" if ip in fest_belegt
                         else f"{ip} benutzt gerade ein anderes Gerät")
             wie = (f"{grund_ip}. In der FRITZ!Box bei {name} auf den Stift tippen, als IPv4-Adresse {ziel} eintragen und "
                    f"„immer die gleiche IPv4-Adresse zuweisen“ anhaken. Danach {name} einmal neu verbinden."

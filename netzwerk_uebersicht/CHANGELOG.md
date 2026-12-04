@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1
+- Reservierungs-Empfehlung schlägt keine IP mehr vor, die bei einem anderen (auch schlafenden) Gerät vermutlich fest eingetragen ist
+- Ausfälle werden schon nach 3 Stunden Beobachtung bewertet (vorher 6)
+
 ## 0.6.0
 - Neuer Tab „Empfehlungen“
   - Gerade ausgefallen: Geräte, die sonst fast immer da sind oder sich im festen Rhythmus melden, jetzt aber länger als üblich fehlen, mit „seit wann“, Grund und was zu tun ist
