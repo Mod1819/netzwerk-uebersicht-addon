@@ -19,7 +19,7 @@ import requests
 from requests.auth import HTTPBasicAuth, HTTPDigestAuth
 
 from analyse import FRITZ_TIPP, anzeigename
-from netzplan import Netzplan
+from netzplan import Netzplan, parse_bereich
 
 log = logging.getLogger(__name__)
 
@@ -41,12 +41,48 @@ def freie_ziele(raster: list[dict], geraete: list[dict], von: str, bis: str) -> 
             if a <= _int(k["ip"]) <= b and k["status"] == "nie_benutzt" and k["ip"] not in belegt and k["zone"] != "router"]
 
 
+def ziel_aufteilung(geraete: list[dict], plan: Netzplan, vorschlag: dict | None) -> dict | None:
+    """Vorschlag nutzen, sonst (DHCP-Bereich ist schon klein genug) den Bereich oberhalb des Pools als festen Bereich."""
+    if vorschlag:
+        return vorschlag
+    if len(plan.dhcp_pool) != 1:
+        return None
+    start, ende = plan.dhcp_pool[0]
+    letzter = int(plan.netz.broadcast_address) - 1
+    if ende >= letzter:
+        return None
+    ip = lambda n: str(ipaddress.IPv4Address(n))  # noqa: E731
+    umziehen = [{"name": anzeigename(g), "ip": g["last_ip"], "mac": g["mac"]} for g in geraete
+                if g.get("address_source") == "static" and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"])
+                and g["status"] != "verschwunden" and not g.get("ignored")]
+    umziehen.sort(key=lambda x: _int(x["ip"]))
+    return {"dhcp_von": ip(start), "dhcp_bis": ip(ende), "fest_von": ip(ende + 1), "fest_bis": ip(letzter),
+            "umziehen": umziehen}
+
+
 def schritte(geraete: list[dict], plan: Netzplan, raster: list[dict], vorschlag: dict | None) -> list[dict]:
     """Alle offenen Schritte. Erledigtes verschwindet beim nächsten Scan von selbst."""
     result: list[dict] = []
+    vorschlag = ziel_aufteilung(geraete, plan, vorschlag)
     if not vorschlag:
         return result
     fest_von, fest_bis = vorschlag["fest_von"], vorschlag["fest_bis"]
+
+    # 0) Bereich für feste IPs im Add-on passend zur FRITZ!Box setzen
+    soll = parse_bereich(f"{fest_von}-{fest_bis}")
+    aktuell = plan.dhcp_pool[0] if plan.dhcp_pool else None
+    pool_ok = aktuell == (_int(vorschlag["dhcp_von"]), _int(vorschlag["dhcp_bis"]))
+    if plan.statisch != soll and pool_ok:  # sonst erledigt das der DHCP-Schritt mit
+        result.append({
+            "id": "plan_anpassen", "art": "auto", "typ": "plan_anpassen",
+            "titel": f"Bereich für feste IPs im Add-on auf {fest_von} – {fest_bis} setzen",
+            "aenderung": f"Das Add-on merkt sich {fest_von} – {fest_bis} als deinen Bereich für feste IPs "
+                         f"(bisher: {', '.join(f'{ipaddress.IPv4Address(a)}-{ipaddress.IPv4Address(b)}' for a, b in plan.statisch) or 'keiner'}). "
+                         f"An Geräten und an der FRITZ!Box ändert sich dabei nichts.",
+            "folgen": "Die Warnung oben zur Überschneidung verschwindet, und „nächste freie IP für ein festes Gerät“ "
+                      "zeigt passende Adressen.",
+            "params": {"bereich": f"{fest_von}-{fest_bis}"},
+        })
 
     # 1) DHCP-Bereich verkleinern
     aktuell = plan.dhcp_pool[0] if plan.dhcp_pool else None

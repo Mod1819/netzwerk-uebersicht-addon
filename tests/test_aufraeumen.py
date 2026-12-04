@@ -101,3 +101,18 @@ def test_shelly_gen1_umstellen(monkeypatch):
     aufraeumen.shelly_umstellen("e8:68:e7:00:00:28", "192.168.0.128", "192.168.0.151", "192.168.0.1", "255.255.255.0")
     url, params = aufrufe[1]
     assert url.endswith("/settings/sta") and params["ipv4_method"] == "static" and params["ip"] == "192.168.0.151"
+
+
+def test_schritte_wenn_dhcp_bereich_schon_verkleinert():
+    p, geraete, raster, _ = daniel_netz()
+    p.dhcp_pool = parse_bereich("192.168.0.20-192.168.0.149")
+    konf = analyse.konflikte(geraete, p, {})
+    raster = analyse.ip_raster(geraete, [], p, konf)
+    v = analyse.dhcp_vorschlag(geraete, p)
+    assert v is None
+    st = aufraeumen.schritte(geraete, p, raster, v)
+    ids = [x["id"] for x in st]
+    assert "dhcp_bereich" not in ids
+    assert ids[0] == "plan_anpassen" and st[0]["params"]["bereich"] == "192.168.0.150-192.168.0.254"
+    shelly = next(x for x in st if x["id"] == "shelly:e8:68:e7:00:00:28")
+    assert ipaddress.IPv4Address(shelly["params"]["neu"]) >= ipaddress.IPv4Address("192.168.0.150")

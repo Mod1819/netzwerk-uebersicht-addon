@@ -20,7 +20,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -234,10 +234,10 @@ class Waechter:
                     text = aufraeumen.dhcp_bereich_setzen(self.fritz, p["von"], p["bis"])
                     v = self.ansicht.get("dhcp_vorschlag") or {}
                     if v.get("fest_von"):
-                        with open(PLAN_OVERRIDE, "w") as f:
-                            json.dump({"statischer_bereich": f"{v['fest_von']}-{v['fest_bis']}"}, f)
-                        self.opts["statischer_bereich"] = f"{v['fest_von']}-{v['fest_bis']}"
-                        self.opts["_override"] = True
+                        self._bereich_merken(f"{v['fest_von']}-{v['fest_bis']}")
+                elif schritt["typ"] == "plan_anpassen":
+                    self._bereich_merken(p["bereich"])
+                    text = f"Erledigt: Bereich für feste IPs ist jetzt {p['bereich']}."
                 else:
                     raise aufraeumen.ShellyFehler("Unbekannter Schritt.")
                 ok = True
@@ -252,6 +252,12 @@ class Waechter:
             return {"ok": ok, "text": text}
         finally:
             self._aufraeumen.release()
+
+    def _bereich_merken(self, bereich: str) -> None:
+        with open(PLAN_OVERRIDE, "w") as f:
+            json.dump({"statischer_bereich": bereich}, f)
+        self.opts["statischer_bereich"] = bereich
+        self.opts["_override"] = True
 
     def schleife(self) -> None:
         while True:

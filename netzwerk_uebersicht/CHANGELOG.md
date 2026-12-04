@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+- Assistent funktioniert auch, wenn der DHCP-Bereich in der FRITZ!Box schon verkleinert wurde: Shellys ziehen dann in den Bereich oberhalb davon
+- Neuer Schritt: Bereich für feste IPs im Add-on passend zur FRITZ!Box setzen
+
 ## 0.4.0
 - Neuer Tab „Aufräumen“: Assistent gegen IP-Konflikte, jeder Schritt nur nach Klick und Bestätigung
   - DHCP-Bereich der FRITZ!Box verkleinern (über TR-064)
