@@ -15,13 +15,14 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import analyse
 import aufraeumen
+import empfehlung
 import geraetecheck
 import ha
 import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -45,6 +46,7 @@ DEFAULTS = {
     "benachrichtigung": "",
     "benachrichtigung_ab": "hoch",
     "shelly_passwort": "",
+    "ausfall_melden": True,
 }
 PLAN_OVERRIDE = os.environ.get("PLAN_OVERRIDE", "/data/plan.json")
 
@@ -75,6 +77,7 @@ class Waechter:
         self.store = store
         self.fritz = None  # wird beim ersten Durchlauf angelegt, wenn der Router bekannt ist
         self.fritz_ok = False  # hat die FRITZ!Box im letzten Durchlauf geantwortet?
+        self.arp_ok = False  # hat der ARP-Scan im letzten Durchlauf etwas geliefert?
         self.plan: Netzplan | None = None
         self.letzter_scan: float | None = None
         self.fehler: list[str] = []
@@ -145,6 +148,7 @@ class Waechter:
             if eigen and mac:  # das eigene Gerät antwortet sich selbst nicht
                 arp.append((str(eigen.ip), mac, ""))
         except Exception as e:
+            arp = []
             fehler.append(f"ARP-Scan: {e}")
             log.warning("ARP-Scan: %s", e)
 
@@ -171,12 +175,13 @@ class Waechter:
         for info in self.store.apply(beob, now, offline_s):
             self.store.log_info(info, now)
 
+        self.arp_ok = len(arp) > 1
         self._geraete_fragen(now)
         self.arp_doppelt = scanner.arp_doppelte(arp)
         ansicht = self._auswerten(plan, now)
-        neu = self.store.sync_events(ansicht["konflikte"], now)
+        neu = self.store.sync_events(ansicht["konflikte"] + ansicht["ausfaelle"], now)
         self._melden(neu)
-        ha.sensoren_senden(ansicht["statistik"], ansicht["konflikte"], ansicht["naechste_freie"])
+        ha.sensoren_senden(ansicht["statistik"], ansicht["konflikte"], ansicht["naechste_freie"], ansicht["ausfaelle"])
         self.store.cleanup(now)
 
         with self._lock:
@@ -212,19 +217,39 @@ class Waechter:
                    for d in self.store.devices()]
         konflikte = analyse.konflikte(geraete, plan, self.arp_doppelt)
         raster = analyse.ip_raster(geraete, self.store.ip_history(), plan, konflikte)
+        vorschlag = analyse.dhcp_vorschlag(geraete, plan)
+        schritte = aufraeumen.schritte(geraete, plan, raster, vorschlag)
+        # Ausfälle nur bewerten, wenn der ARP-Scan geklappt hat, sonst wäre plötzlich alles „weg“
+        ausfaelle = empfehlung.ausfaelle(geraete, self.store.anwesenheit(now - empfehlung.FENSTER_S), now,
+                                         o["offline_nach_min"] * 60) if self.arp_ok else self.ansicht.get("ausfaelle", [])
+        empf = empfehlung.empfehlungen(geraete, plan, raster, schritte, self.store.events(500), now)
+        nach_mac = {e["mac"]: e for e in empf}
+        for g in geraete:
+            g["empfehlung"] = nach_mac.get(g["mac"])
+        stat = analyse.statistik(geraete, raster, konflikte)
+        stat["ausfaelle"] = len(ausfaelle)
+        stat["empfehlungen"] = len(empf)
         return {
             "geraete": geraete,
             "konflikte": konflikte,
+            "ausfaelle": ausfaelle,
+            "empfehlungen": empf,
             "raster": raster,
-            "statistik": analyse.statistik(geraete, raster, konflikte),
+            "statistik": stat,
             "naechste_freie": {z: analyse.naechste_freie(raster, z) for z in ("statisch", "reserviert")},
-            "dhcp_vorschlag": (vorschlag := analyse.dhcp_vorschlag(geraete, plan)),
-            "aufraeumen": aufraeumen.schritte(geraete, plan, raster, vorschlag),
+            "dhcp_vorschlag": vorschlag,
+            "aufraeumen": schritte,
         }
 
     def _melden(self, neu: list[dict]) -> None:
         stufen = {"hoch": ["hoch"], "mittel": ["hoch", "mittel"]}.get(self.opts["benachrichtigung_ab"], ["hoch"])
         for k in neu:
+            if k["kind"] == "ausfall":
+                log.warning("Ausfall: %s", k["text"])
+                if self.opts.get("ausfall_melden", True):
+                    ha.benachrichtigen(self.opts["benachrichtigung"], "Netzwerk: Gerät ausgefallen",
+                                       f"{k['text']} Tipp: {k['empfehlung']}")
+                continue
             log.warning("Neuer Konflikt: %s", k["text"])
             if k["severity"] in stufen:
                 ha.benachrichtigen(self.opts["benachrichtigung"], "Netzwerk: IP-Konflikt", k["text"])

@@ -1,0 +1,108 @@
+import ipaddress
+
+import analyse
+import aufraeumen
+import empfehlung
+from netzplan import Netzplan, parse_bereich
+from store import Beobachtung, Store
+
+OFF, WEG = 600, 30 * 86400
+H = 3600
+
+
+def plan():
+    return Netzplan(netz=ipaddress.IPv4Network("192.168.0.0/24"), router="192.168.0.1",
+                    statisch=parse_bereich("192.168.0.150-192.168.0.254"), reserviert=[],
+                    dhcp_pool=parse_bereich("192.168.0.20-192.168.0.149"))
+
+
+def auswerten(s, p, now):
+    geraete = [analyse.geraete_status(d, now, OFF, WEG) for d in s.devices()]
+    konf = analyse.konflikte(geraete, p, {})
+    raster = analyse.ip_raster(geraete, s.ip_history(), p, konf)
+    schritte = aufraeumen.schritte(geraete, p, raster, analyse.dhcp_vorschlag(geraete, p))
+    return geraete, raster, schritte
+
+
+def test_ausfall_dauerhaftes_geraet_und_ip_uebernahme():
+    p, s = plan(), Store(":memory:")
+    wasch = "bc:ff:4d:fc:bb:6b"
+    for t in range(0, 24 * H, 120):  # 24 Std. immer da
+        s.apply([Beobachtung(mac=wasch, ip="192.168.0.40", online=True, address_source="static", name="Waschmaschine",
+                             in_fritz=True)], t, OFF)
+    s.set_ip_modus(wasch, "static", 1, 0)
+    now = 24 * H + 2 * H
+    for t in range(24 * H, now + 1, 120):  # danach weg; Türkamera bekommt .40
+        s.apply([Beobachtung(mac="08:9b:27:c0:5f:6d", ip="192.168.0.40", online=True, address_source="dhcp",
+                             name="Türkamera"),
+                 Beobachtung(mac=wasch, ip="192.168.0.40", online=False, address_source="static", name="Waschmaschine",
+                             in_fritz=True)], t, OFF)
+    geraete, raster, schritte = auswerten(s, p, now)
+    aus = empfehlung.ausfaelle(geraete, s.anwesenheit(now - empfehlung.FENSTER_S), now, OFF)
+    assert [a["mac"] for a in aus] == [wasch]
+    assert "Türkamera" in aus[0]["text"] and aus[0]["art"] == "dauerhaft"
+
+    em = {e["mac"]: e for e in empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), now)}
+    w = em[wasch]
+    assert w["aktion"] == "umziehen" and w["ziel_ip"] == "192.168.0.150" and "Sobald" in w["wie"]
+    k = em["08:9b:27:c0:5f:6d"]  # sitzt auf der festen IP der Waschmaschine: woanders reservieren
+    assert k["aktion"] == "reservieren" and k["ziel_ip"] not in ("192.168.0.40", None)
+
+
+def test_kurz_weg_ist_kein_ausfall_und_handy_wird_ignoriert():
+    p, s = plan(), Store(":memory:")
+    for t in range(0, 12 * H, 120):
+        s.apply([Beobachtung(mac="00:11:22:00:00:01", ip="192.168.0.21", online=True),
+                 Beobachtung(mac="da:00:00:00:00:02", ip="192.168.0.22", online=True)], t, OFF)  # private MAC
+    now = 12 * H + 11 * 60
+    geraete, _, _ = auswerten(s, p, now)
+    assert empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF) == []
+    now = 12 * H + 40 * 60
+    geraete, _, _ = auswerten(s, p, now)
+    assert [a["mac"] for a in empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF)] == ["00:11:22:00:00:01"]
+
+
+def test_rhythmus_geraet_erst_bei_doppelter_pause():
+    p, s = plan(), Store(":memory:")
+    mac = "00:11:22:00:00:05"
+    t = 0
+    for _ in range(8):  # 10 Min. wach, 2 Std. Schlaf
+        for x in range(t, t + 600, 120):
+            s.apply([Beobachtung(mac=mac, ip="192.168.0.30", online=True)], x, OFF)
+        for x in range(t + 600, t + 600 + 2 * H, 120):
+            s.apply([], x, OFF)
+        t += 600 + 2 * H
+    letzte = t - 2 * H - 120
+    geraete, _, _ = auswerten(s, p, letzte + 3 * H)
+    assert empfehlung.ausfaelle(geraete, s.anwesenheit(0), letzte + 3 * H, OFF) == []
+    geraete, _, _ = auswerten(s, p, letzte + 5 * H)
+    aus = empfehlung.ausfaelle(geraete, s.anwesenheit(0), letzte + 5 * H, OFF)
+    assert aus and aus[0]["art"] == "rhythmus"
+
+
+def test_reservieren_nach_ip_wechsel_behaelt_aktuelle_ip():
+    p, s = plan(), Store(":memory:")
+    mac = "00:11:22:00:00:07"
+    s.apply([Beobachtung(mac=mac, ip="192.168.0.60", online=True, address_source="dhcp", name="Gartenkamera")], 0, OFF)
+    s.apply([], 1200, OFF)
+    s.apply([Beobachtung(mac=mac, ip="192.168.0.61", online=True, address_source="dhcp", name="Gartenkamera")], 2400, OFF)
+    for i in s.apply([Beobachtung(mac=mac, ip="192.168.0.61", online=True, address_source="dhcp", name="Gartenkamera")], 2500, OFF):
+        s.log_info(i, 2500)
+    s.log_info({"kind": "ip_wechsel", "mac": mac, "ip": "192.168.0.61", "text": "x"}, 2400)
+    geraete, raster, schritte = auswerten(s, p, 2500)
+    em = empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 2500)
+    assert len(em) == 1 and em[0]["aktion"] == "reservieren" and em[0]["ziel_ip"] == "192.168.0.61"
+
+
+def test_manuelle_geraete_bekommen_verschiedene_ziel_ips():
+    p, s = plan(), Store(":memory:")
+    beob = [Beobachtung(mac=f"aa:00:00:00:01:{i:02x}", ip=f"192.168.0.{40 + i}", online=True, address_source="static",
+                        name=f"PC{i}") for i in range(3)]
+    s.apply(beob, 0, OFF)
+    for b in beob:
+        s.set_ip_modus(b.mac, "static", None, 0)
+    geraete, raster, schritte = auswerten(s, p, 0)
+    em = empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 0)
+    ziele = [e["ziel_ip"] for e in em]
+    assert ziele == ["192.168.0.150", "192.168.0.151", "192.168.0.152"]
+    assert all(x["params"].get("ziel") in ziele for x in schritte if x["typ"] == "anleitung")

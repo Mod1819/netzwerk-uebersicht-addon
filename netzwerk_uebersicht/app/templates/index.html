@@ -90,7 +90,7 @@ td.mono, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: #fff; white-space: nowrap; }
 .pill.online { background: var(--online); } .pill.schlafend { background: var(--schlafend); }
 .pill.offline { background: var(--offline); } .pill.verschwunden { background: transparent; color: var(--muted); border: 1px solid var(--line); }
-.pill.risiko { background: var(--warn); } .pill.pruefen { background: var(--schlafend); } .pill.hoch { background: var(--konflikt); } .pill.mittel { background: var(--warn); } .pill.info { background: var(--offline); }
+.pill.ausfall { background: var(--konflikt); } .pill.risiko { background: var(--warn); } .pill.pruefen { background: var(--schlafend); } .pill.hoch { background: var(--konflikt); } .pill.mittel { background: var(--warn); } .pill.info { background: var(--offline); }
 .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
 .filter input, .filter select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
@@ -104,6 +104,8 @@ td.mono, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .warnung .tun { margin-top: 6px; padding: 8px 10px; background: var(--frei); border-radius: 8px; }
 .warnung .tun b { display: block; font-size: 12px; color: var(--muted); }
 .vorschlag { border-left: 4px solid var(--schlafend); }
+.warnung.ausfall { border-left-color: var(--konflikt); }
+.ziel { font-family: ui-monospace, Menlo, monospace; font-weight: 700; white-space: nowrap; }
 .leer { color: var(--muted); padding: 20px 0; }
 .plan dt { color: var(--muted); font-size: 12px; margin-top: 10px; }
 .plan dd { margin: 2px 0 0; }
@@ -122,12 +124,14 @@ a.link { color: var(--schlafend); cursor: pointer; text-decoration: underline; }
   <nav id="tabs">
     <button data-tab="raster" class="aktiv">IP-Raster</button>
     <button data-tab="geraete">Geräte</button>
+    <button data-tab="empfehlungen">Empfehlungen</button>
     <button data-tab="warnungen">Warnungen</button>
     <button data-tab="plan">IP-Plan</button>
     <button data-tab="aufraeumen">Aufräumen</button>
   </nav>
   <section id="tab-raster"></section>
   <section id="tab-geraete" hidden></section>
+  <section id="tab-empfehlungen" hidden></section>
   <section id="tab-warnungen" hidden></section>
   <section id="tab-plan" hidden></section>
   <section id="tab-aufraeumen" hidden></section>
@@ -185,11 +189,12 @@ function zeichnen() {
     [s.schlafend, "schlafend"],
     [s.offline + s.verschwunden, "offline / verschwunden"],
     [s.ips_frei, `freie IPs (${s.ips_nie_benutzt} nie benutzt)`],
+    [s.ausfaelle || 0, "ausgefallen (sonst da)", (s.ausfaelle || 0) > 0],
     [s.konflikte, "akute Konflikte", s.konflikte > 0],
     [s.risiken || 0, "Risiken (noch kein Streit)"],
     [s.pruefen || 0, "bitte prüfen"],
   ].map(([w, t, a]) => `<div class="stat${a ? " alarm" : ""}"><b>${w}</b><span>${t}</span></div>`).join("");
-  zeichneRaster(); zeichneGeraete(); zeichneWarnungen(); zeichnePlan(); zeichneAufraeumen();
+  zeichneRaster(); zeichneGeraete(); zeichneEmpfehlungen(); zeichneWarnungen(); zeichnePlan(); zeichneAufraeumen();
 }
 
 let rasterAnsicht = "kacheln";
@@ -319,7 +324,9 @@ async function zeigeGeraet(mac) {
       <button onclick="this.closest('dialog').close()">Schließen</button></div>
     <div class="inhalt">
       <ul class="diag">${info.diagnose.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+      ${(daten.ausfaelle || []).filter((x) => x.mac === g.mac).map(ausfallKarte).join("")}
       ${(daten.konflikte || []).filter((x) => x.mac === g.mac || (x.other_mac || "").includes(g.mac)).map(warnKarte).join("")}
+      ${g.empfehlung ? empfKarte(g.empfehlung) : ""}
       <h4>Erreichbarkeit der letzten 7 Tage</h4>
       <div class="zeitleiste">${balken}</div><div class="zeitachse">${tage.map((t) => `<span>${t}</span>`).join("")}</div>
       <p class="meta">Grün = online. Lücken = nicht erreichbar oder das Add-on lief nicht. Aufgezeichnet wird erst seit der Installation.</p>
@@ -362,7 +369,7 @@ function zeichneGeraete() {
       <span class="meta">${liste.length} Geräte</span></div>
     <div class="tabelle-wrap"><table><thead><tr>${kopf.map(([k, n]) => `<th data-feld="${k}">${n}${sortierung.feld === k ? (sortierung.auf ? " ▲" : " ▼") : ""}</th>`).join("")}<th></th></tr></thead>
     <tbody>${liste.map((g) => `<tr${g.ignored ? ' style="opacity:.5"' : ""}>
-      <td><a class="link" data-detail="${g.mac}"><b>${esc(g.anzeigename)}</b></a>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}</td>
+      <td><a class="link" data-detail="${g.mac}"><b>${esc(g.anzeigename)}</b></a>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}${g.empfehlung ? `<span class="tag" title="${esc(g.empfehlung.wie)}">→ ${esc(g.empfehlung.ziel_ip || (g.empfehlung.aktion === "pruefen" ? "prüfen" : "DHCP"))}</span>` : ""}</td>
       <td class="mono">${esc(g.last_ip) || "–"}</td>
       <td><span class="pill ${g.status}">${g.status}</span></td>
       <td>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "–"}</td>
@@ -412,6 +419,37 @@ function zeichneWarnungen() {
      <h3>Bitte prüfen (${pruefen.length})</h3><p class="meta">Die FRITZ!Box meldet hier eine feste IP, sagt aber nicht, ob sie in der FRITZ!Box reserviert ist (dann alles gut) oder am Gerät eingetragen. Bei Shellys sieht das Add-on selbst nach, bei diesen Geräten geht das nicht.</p>
      ${pruefen.length ? pruefen.map(warnKarte).join("") : '<div class="leer">Nichts zu prüfen.</div>'}
      <h3>Verlauf</h3>${alt.length ? alt.map(karte).join("") : '<div class="leer">Noch nichts passiert.</div>'}`;
+}
+
+const AKTION_TEXT = { umziehen: "Umziehen", reservieren: "Reservieren", pruefen: "Prüfen" };
+function ausfallKarte(a) {
+  return `<div class="warnung ausfall"><h4>⛔ ${esc(a.titel)} <span class="meta">seit ${new Date(a.seit * 1000).toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${dauer(Date.now() / 1000 - a.seit)})</span></h4>
+    <div>${esc(a.text)}</div>${a.empfehlung ? `<div class="tun"><b>Was tun?</b>${esc(a.empfehlung)}</div>` : ""}</div>`;
+}
+function empfKarte(e) {
+  return `<div class="warnung vorschlag"><h4>💡 Empfehlung: ${esc(e.titel)}</h4><div>${esc(e.grund)}</div>
+    <div class="tun"><b>So geht's</b>${esc(e.wie)}</div></div>`;
+}
+function zeichneEmpfehlungen() {
+  const aus = daten.ausfaelle || [], em = daten.empfehlungen || [];
+  const gruppe = (aktion, titel, erkl) => {
+    const l = em.filter((e) => e.aktion === aktion);
+    if (!l.length) return "";
+    return `<h3>${titel} (${l.length})</h3><p class="meta">${erkl}</p><div class="tabelle-wrap"><table><thead><tr><th>Gerät</th><th>Jetzt</th><th>Ziel</th><th>So geht's</th></tr></thead><tbody>
+      ${l.map((e) => `<tr><td><a class="link" data-detail="${e.mac}"><b>${esc(e.name)}</b></a><br><span class="pill ${e.status}">${e.status}</span></td>
+        <td class="mono">${esc(e.ip) || "–"}</td><td class="ziel">${e.ziel_ip ? "→ " + esc(e.ziel_ip) : aktion === "pruefen" ? "–" : "DHCP"}</td>
+        <td>${esc(e.wie)}${e.auto ? ' <a class="link" data-goto="aufraeumen">Zum Aufräumen</a>' : ""}<br><span class="meta">${esc(e.grund)}</span></td></tr>`).join("")}
+      </tbody></table></div>`;
+  };
+  $("#tab-empfehlungen").innerHTML =
+    `<h3>Gerade ausgefallen (${aus.length})</h3><p class="meta">Geräte, die sonst fast immer da sind oder sich in festem Rhythmus melden, aber jetzt länger als üblich fehlen. Bewertet werden die letzten 7 Tage.</p>
+     ${aus.length ? aus.map(ausfallKarte).join("") : '<div class="leer">Nichts ausgefallen. 👍</div>'}
+     ${em.length ? "" : '<h3>Empfehlungen</h3><div class="leer">Keine Empfehlungen, alles sauber eingerichtet. 👍</div>'}
+     ${gruppe("umziehen", "Umziehen: feste IP außerhalb des automatischen Bereichs", "Diese Geräte haben ihre IP fest am Gerät eingestellt, mitten im Bereich, den die FRITZ!Box automatisch verteilt. Jedes bekommt eine eigene, noch nie benutzte Ziel-IP. Die Ziel-IPs sind dieselben wie im Tab Aufräumen.")}
+     ${gruppe("reservieren", "In der FRITZ!Box reservieren", "Diese Geräte bekommen ihre IP automatisch, haben sie aber schon gewechselt oder schlafen regelmäßig. Mit einer Reservierung behalten sie ihre IP, und Home Assistant findet sie immer unter derselben Adresse.")}
+     ${gruppe("pruefen", "In der FRITZ!Box nachsehen", "Hier ist unklar, ob die IP in der FRITZ!Box reserviert (gut) oder am Gerät eingetragen ist.")}`;
+  $("#tab-empfehlungen").querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
+  $("#tab-empfehlungen").querySelectorAll("[data-goto]").forEach((a) => a.onclick = () => $(`#tabs button[data-tab="${a.dataset.goto}"]`).click());
 }
 
 function vorschlagHtml() {

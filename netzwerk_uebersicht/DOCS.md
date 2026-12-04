@@ -19,6 +19,8 @@ mit IP-Historie und Rhythmus und zeigt dir alles in einer Seite in der HA-Seiten
   - zwei Geräte antworten gleichzeitig auf dieselbe IP
   - ein Gerät benutzt die IP eines schlafenden Geräts
   - ein Gerät hat eine feste IP mitten im DHCP-Bereich der FRITZ!Box (die häufigste Ursache)
+- ⛔ **Ausfall-Überwachung** – meldet Geräte, die sonst fast immer da sind (oder sich im festen Rhythmus melden), aber jetzt länger als üblich fehlen, mit „seit wann“ und Grund
+- 💡 **Empfehlungen pro Gerät** – konkrete Ziel-IP zum Umziehen, welche Geräte in der FRITZ!Box reserviert werden sollten, was zu prüfen ist
 - 🗺️ **IP-Plan** – Bereiche für feste IPs, Reservierungen und DHCP-Pool, mit „nächste freie IP“
 - 📡 **Sensoren in HA** und **Push-Benachrichtigung** bei neuen Konflikten
 
@@ -59,6 +61,7 @@ Updates kommen wie gewohnt über den Add-on Store.
 | `verschwunden_nach_tage` | Ab wann ein Gerät als verschwunden gilt und seine IP als frei (Standard 30) |
 | `benachrichtigung` | Notify-Dienst, z. B. `notify.mobile_app_dein_handy`. Leer = keine Push |
 | `benachrichtigung_ab` | `hoch` = nur echte Konflikte, `mittel` = auch Risiken |
+| `ausfall_melden` | Push, wenn ein sonst immer erreichbares Gerät ausfällt (Standard an, braucht `benachrichtigung`) |
 | `interface` / `netz` | Nur bei Sonderfällen, sonst automatisch |
 
 Mehrere Bereiche gehen mit Komma: `192.168.0.2-49, 192.168.0.250-254`.
@@ -85,6 +88,7 @@ Mehrere Bereiche gehen mit Komma: `192.168.0.2-49, 192.168.0.250-254`.
 | `sensor.netzwerk_geraete_schlafend` | schlafende Geräte |
 | `sensor.netzwerk_freie_ips` | freie IPs (Attribute: `nie_benutzt`, `naechste_statisch`, `naechste_reserviert`) |
 | `sensor.netzwerk_ip_konflikte` | Anzahl Konflikte (Attribut: `konflikte` mit Texten) |
+| `sensor.netzwerk_ausfaelle` | Geräte, die gerade länger als üblich fehlen (Attribut: `geraete`) |
 | `binary_sensor.netzwerk_ip_konflikt` | an, sobald ein Konflikt besteht |
 
 ---

@@ -164,14 +164,20 @@ class Fritz:
 
 # -------------------------------------------------------------- Zusammenführen
 def zusammenfuehren(arp: list[tuple[str, str, str]], fritz: list[Beobachtung]) -> list[Beobachtung]:
-    """ARP-Treffer zählen als online; die FRITZ!Box liefert Name, WLAN/LAN und DHCP/statisch."""
+    """ARP-Treffer zählen als online; die FRITZ!Box liefert Name, WLAN/LAN und DHCP/statisch.
+
+    Antwortet eine MAC für mehrere IPs (z. B. Sonos, Repeater mit MAC-Umsetzung), gilt die IP, die auch die
+    FRITZ!Box kennt. Alle IPs landen in alle_ips, damit das Gedächtnis keinen IP-Wechsel daraus macht."""
     nach_mac: dict[str, Beobachtung] = {b.mac: b for b in fritz}
+    fritz_ip = {b.mac: b.ip for b in fritz if b.ip}
     for ip, mac, vendor in arp:
         b = nach_mac.get(mac)
         if b is None:
             b = nach_mac[mac] = Beobachtung(mac=mac)
-        # Bei doppelten Antworten bleibt die erste IP stehen, der Konflikt wird separat gemeldet.
+        b.alle_ips.add(ip)
         if "arp" not in b.quellen:
+            b.ip = ip
+        if fritz_ip.get(mac) == ip:
             b.ip = ip
         b.online = True
         if vendor and not b.vendor:

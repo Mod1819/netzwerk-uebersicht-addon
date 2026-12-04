@@ -1,0 +1,170 @@
+"""Ausfall-Überwachung und konkrete Empfehlungen pro Gerät (welche IP, was tun)."""
+
+from __future__ import annotations
+
+import ipaddress
+
+from analyse import FRITZ_TIPP, _dauer, anzeigename, fest_art
+from netzplan import Netzplan
+
+FENSTER_S = 7 * 86400        # so weit zurück wird geschaut, wie oft ein Gerät normalerweise da ist
+MIN_BEOBACHTET_S = 6 * 3600  # erst ab so viel Beobachtung wird ein Gerät bewertet
+DAUERHAFT_AB = 0.8           # Anteil online, ab dem ein Gerät als „normalerweise immer da“ gilt
+WECHSEL_TAGE = 14
+
+
+def _int(ip: str) -> int:
+    return int(ipaddress.IPv4Address(ip))
+
+
+# ------------------------------------------------------------------- Ausfälle
+def ausfaelle(geraete: list[dict], anwesenheit: dict[str, float], now: float, offline_s: float) -> list[dict]:
+    """Geräte, die normalerweise da sind (immer oder in festem Rhythmus), jetzt aber länger als üblich fehlen."""
+    result = []
+    online_nach_ip = {g["last_ip"]: g for g in geraete if g["status"] == "online" and g.get("last_ip")}
+    for g in geraete:
+        if g.get("ignored") or g["zufalls_mac"] or g["status"] not in ("offline", "schlafend"):
+            continue
+        last, first = g.get("last_seen"), g.get("first_seen")
+        if last is None or first is None:
+            continue
+        beobachtet = last - max(first, now - FENSTER_S)
+        if beobachtet < MIN_BEOBACHTET_S:
+            continue
+        anteil = min(1.0, anwesenheit.get(g["mac"], 0) / beobachtet)
+        weg = now - last
+        rhythmus = g.get("rhythmus_s")
+        if anteil >= DAUERHAFT_AB:
+            if weg < max(offline_s, 15 * 60):
+                continue
+            art, normal = "dauerhaft", f"Normalerweise ist es fast immer erreichbar ({round(anteil * 100)} % der Zeit)."
+        elif g.get("wiederkehrend") and rhythmus:
+            if weg < max(2 * rhythmus, rhythmus + 3600, offline_s):
+                continue
+            art, normal = "rhythmus", f"Normalerweise meldet es sich etwa alle {_dauer(rhythmus)}."
+        else:
+            continue
+
+        name, ip = anzeigename(g), g.get("last_ip") or ""
+        neu = online_nach_ip.get(ip) if ip else None
+        neu = neu if neu and neu["mac"] != g["mac"] else None
+        art_fest = fest_art(g)
+        if neu and art_fest in ("am_geraet", "unklar"):
+            grund = (f"Seine feste IP {ip} benutzt inzwischen {anzeigename(neu)}. Wenn {name} wieder angeht, "
+                     f"streiten sich beide um {ip}, deshalb ist es nicht erreichbar.")
+            tun = (f"{anzeigename(neu)} in der FRITZ!Box eine andere IP reservieren und einmal neu verbinden "
+                   f"(oder kurz vom Strom nehmen). Danach {name} einmal aus- und wieder einschalten. "
+                   f"Dauerhaft: {name} auf eine feste IP außerhalb des automatischen Bereichs umziehen (Tab Empfehlungen).")
+        elif g.get("in_fritz") and g.get("fritz_active"):
+            grund = "Die FRITZ!Box meldet es noch als verbunden, aber es antwortet nicht. Es hängt vermutlich."
+            tun = f"{name} einmal kurz vom Strom nehmen."
+        elif g.get("in_fritz"):
+            grund = "Auch die FRITZ!Box sieht es nicht mehr."
+            tun = (f"Prüfen, ob {name} Strom hat. Bei WLAN-Geräten: Ist der Empfang am Standort gut genug, "
+                   f"oder hängt es an einem Repeater, der aus ist?")
+        else:
+            grund, tun = "", f"Prüfen, ob {name} Strom hat und im Netz ist."
+        if neu and art_fest not in ("am_geraet", "unklar"):
+            grund += f" Seine letzte IP {ip} hat die FRITZ!Box inzwischen an {anzeigename(neu)} vergeben; es bekommt beim Wiederkommen eine neue."
+        result.append({
+            "key": f"ausfall:{g['mac']}", "kind": "ausfall", "severity": "ausfall", "art": art,
+            "mac": g["mac"], "ip": ip, "other_mac": neu["mac"] if neu else "", "name": name,
+            "seit": last, "anteil": round(anteil, 2),
+            "titel": f"{name} ist ausgefallen",
+            "text": f"{name} ({ip or 'ohne IP'}) ist nicht mehr erreichbar. {normal} {grund}".strip(),
+            "empfehlung": tun,
+        })
+    result.sort(key=lambda x: -x["seit"])
+    return result
+
+
+# --------------------------------------------------------------- Empfehlungen
+def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schritte: list[dict],
+                 events: list[dict], now: float) -> list[dict]:
+    """Pro Gerät höchstens eine konkrete Empfehlung: umziehen (mit Ziel-IP), reservieren oder prüfen."""
+    result: list[dict] = []
+    erledigt: set[str] = set()
+    nach_mac = {g["mac"]: g for g in geraete}
+
+    # 1) Umziehen: kommt aus dem Aufräum-Assistenten, damit Ziel-IPs dort und hier gleich sind
+    for s in schritte:
+        g = nach_mac.get(s.get("mac", ""))
+        if not g:
+            continue
+        name, ip = anzeigename(g), g.get("last_ip", "")
+        if s["typ"] == "shelly_ip":
+            ziel = s["params"]["neu"]
+            result.append(_e(g, "umziehen", ziel, f"{name}: feste IP {ip} → {ziel}",
+                             "Geht automatisch: Tab Aufräumen → Ausführen.", True, s["id"],
+                             "Feste IP am Gerät, mitten im automatischen Bereich der FRITZ!Box."))
+        elif fest_art(g) == "am_geraet":
+            ziel = s["params"].get("ziel")
+            wie = (f"Am Gerät (Weboberfläche/App von {name}) die feste IP auf {ziel} ändern. Router/Gateway und DNS: "
+                   f"{plan.router}, Netzmaske {plan.netz.netmask}." if ziel else
+                   f"Am Gerät auf „automatisch/DHCP“ stellen und in der FRITZ!Box reservieren. {FRITZ_TIPP}")
+            if ziel:
+                wie += f" Oder: am Gerät auf DHCP stellen und in der FRITZ!Box reservieren. {FRITZ_TIPP}"
+            if g["status"] != "online":
+                wie = f"Sobald {name} wieder erreichbar ist: " + wie[0].lower() + wie[1:]
+            result.append(_e(g, "umziehen", ziel, f"{name}: feste IP {ip} → {ziel or 'DHCP + Reservierung'}", wie,
+                             False, s["id"], "Feste IP am Gerät, mitten im automatischen Bereich der FRITZ!Box."))
+        else:  # unklar
+            result.append(_e(g, "pruefen", None, f"{name} ({ip}): in der FRITZ!Box nachsehen",
+                             f"Ist bei {name} „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ angehakt? "
+                             f"Dann ist alles gut und du kannst es in der Geräteliste ignorieren. Wenn nicht, ist die IP am "
+                             f"Gerät eingetragen: dort auf DHCP stellen und in der FRITZ!Box reservieren.",
+                             False, s["id"], "Die FRITZ!Box meldet eine feste IP, das Add-on kann am Gerät nicht nachsehen."))
+        erledigt.add(g["mac"])
+
+    # 2) Reservieren: Geräte mit automatischer IP, deren IP schon gewechselt hat oder die regelmäßig schlafen
+    wechsel: dict[str, int] = {}
+    for e in events:
+        if e["kind"] == "ip_wechsel" and e["ts"] >= now - WECHSEL_TAGE * 86400:
+            wechsel[e["mac"]] = wechsel.get(e["mac"], 0) + 1
+    verloren = {e["other_mac"] for e in events if e.get("active") and e["kind"] == "uebernahme"}
+    fest_belegt = {g["last_ip"] for g in geraete if g.get("last_ip") and fest_art(g) == "am_geraet"
+                   and g["status"] != "verschwunden"}
+    online_ips = {g["last_ip"] for g in geraete if g.get("last_ip") and g["status"] == "online"}
+    alle_ips = {g["last_ip"] for g in geraete if g.get("last_ip")}
+    freie = [k["ip"] for k in raster if k["status"] == "nie_benutzt" and k["ip"] not in alle_ips
+             and (k["zone"] == "reserviert" or plan.im_dhcp_pool(k["ip"]))]
+    freie.sort(key=lambda ip: (plan.zone(ip) != "reserviert", _int(ip)))
+    for g in sorted(geraete, key=lambda x: _int(x["last_ip"]) if x.get("last_ip") else 0):
+        if g["mac"] in erledigt or g.get("ignored") or g["zufalls_mac"] or g["status"] == "verschwunden":
+            continue
+        if fest_art(g) or g.get("address_source") == "static" or g.get("last_seen") is None:
+            continue
+        gruende = []
+        if wechsel.get(g["mac"]):
+            gruende.append(f"hat in den letzten {WECHSEL_TAGE} Tagen {wechsel[g['mac']]}-mal die IP gewechselt")
+        if g["mac"] in verloren:
+            gruende.append("seine bisherige IP hat ein anderes Gerät bekommen, während es schlief")
+        if g["status"] == "online" and g.get("last_ip") in fest_belegt:
+            gruende.append(f"sitzt auf {g['last_ip']}, die bei einem anderen Gerät fest eingetragen ist")
+        if g.get("wiederkehrend") and not gruende:
+            gruende.append("schläft regelmäßig und kann dabei seine IP verlieren")
+        if not gruende:
+            continue
+        name, ip = anzeigename(g), g.get("last_ip", "")
+        eigene = ip and (g["status"] == "online" or ip not in online_ips)
+        if ip and eigene and ip not in fest_belegt and plan.enthaelt(ip):
+            ziel = ip
+            wie = f"In der FRITZ!Box bei {name} „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken. Es behält dann {ip}."
+        else:
+            ziel = freie.pop(0) if freie else None
+            grund_ip = (f"{ip} ist bei einem anderen Gerät fest eingetragen" if ip in fest_belegt
+                        else f"{ip} benutzt gerade ein anderes Gerät")
+            wie = (f"{grund_ip}. In der FRITZ!Box bei {name} auf den Stift tippen, als IPv4-Adresse {ziel} eintragen und "
+                   f"„immer die gleiche IPv4-Adresse zuweisen“ anhaken. Danach {name} einmal neu verbinden."
+                   if ziel else f"{grund_ip}. In der FRITZ!Box eine freie IP für {name} reservieren. {FRITZ_TIPP}")
+        result.append(_e(g, "reservieren", ziel, f"{name}: IP {ziel or ''} in der FRITZ!Box reservieren".replace("  ", " "),
+                         wie, False, None, "Es " + " und ".join(gruende) + "."))
+    rang = {"umziehen": 0, "reservieren": 1, "pruefen": 2}
+    result.sort(key=lambda x: (rang[x["aktion"]], _int(x["ip"]) if x["ip"] else 0))
+    return result
+
+
+def _e(g: dict, aktion: str, ziel: str | None, titel: str, wie: str, auto: bool, schritt: str | None, grund: str) -> dict:
+    return {"mac": g["mac"], "name": anzeigename(g), "ip": g.get("last_ip", ""), "status": g["status"],
+            "aktion": aktion, "ziel_ip": ziel, "titel": titel, "wie": wie, "auto": auto, "schritt_id": schritt,
+            "grund": grund}

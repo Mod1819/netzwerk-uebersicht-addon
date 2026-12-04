@@ -28,7 +28,8 @@ def _post(pfad: str, daten: dict) -> bool:
         return False
 
 
-def sensoren_senden(stat: dict, konflikte: list[dict], naechste: dict) -> None:
+def sensoren_senden(stat: dict, konflikte: list[dict], naechste: dict, ausfaelle: list[dict] | None = None) -> None:
+    ausfaelle = ausfaelle or []
     wichtige = [k for k in konflikte if k["severity"] in ("hoch", "mittel")]
     sensoren = {
         "sensor.netzwerk_geraete_online": (stat["online"], {
@@ -45,6 +46,9 @@ def sensoren_senden(stat: dict, konflikte: list[dict], naechste: dict) -> None:
             "friendly_name": "Netzwerk IP-Konflikte", "icon": "mdi:alert-network",
             "unit_of_measurement": "Konflikte",
             "konflikte": [k["text"] for k in wichtige][:20]}),
+        "sensor.netzwerk_ausfaelle": (len(ausfaelle), {
+            "friendly_name": "Netzwerk Ausfälle", "icon": "mdi:lan-disconnect", "unit_of_measurement": "Geräte",
+            "geraete": [f"{a['name']} ({a['ip']})" for a in ausfaelle][:30]}),
     }
     for entity, (wert, attrs) in sensoren.items():
         _post(f"/states/{entity}", {"state": wert, "attributes": attrs})

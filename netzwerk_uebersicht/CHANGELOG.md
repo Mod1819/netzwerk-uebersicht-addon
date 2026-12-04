@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0
+- Neuer Tab „Empfehlungen“
+  - Gerade ausgefallen: Geräte, die sonst fast immer da sind oder sich im festen Rhythmus melden, jetzt aber länger als üblich fehlen, mit „seit wann“, Grund und was zu tun ist
+  - Pro Gerät eine konkrete Ziel-IP zum Umziehen (jede nur einmal vergeben, dieselbe wie im Aufräum-Assistenten)
+  - Welche Geräte in der FRITZ!Box reserviert werden sollten (IP gewechselt, IP verloren, sitzt auf der festen IP eines anderen Geräts)
+- Ausfälle landen im Verlauf (mit Ende, wenn das Gerät zurück ist), als Sensor `sensor.netzwerk_ausfaelle` und optional als Push (`ausfall_melden`)
+- Fehlalarm behoben: Geräte, die auf mehrere IPs antworten (z. B. Sonos), meldeten ständig einen IP-Wechsel
+
 ## 0.5.0
 - Das Add-on fragt jeden Shelly selbst, ob seine IP am Gerät fest eingetragen ist oder per DHCP kommt.
   Die FRITZ!Box meldet nämlich auch Reservierungen („immer die gleiche IP“) als „fest“.

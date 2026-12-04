@@ -71,6 +71,7 @@ class Beobachtung:
     address_source: str = ""   # 'dhcp', 'static' oder ''
     in_fritz: bool = False
     fritz_online: bool = False  # meldet die FRITZ!Box das Gerät als verbunden?
+    alle_ips: set = field(default_factory=set)  # alle IPs, für die diese MAC im ARP-Scan geantwortet hat
     quellen: set = field(default_factory=set)
 
 
@@ -113,6 +114,12 @@ class Store:
         with self._lock:
             return [dict(r) for r in self.db.execute(
                 "SELECT start, ende FROM sessions WHERE mac=? AND ende >= ? ORDER BY start", (mac, seit))]
+
+    def anwesenheit(self, seit: float) -> dict[str, float]:
+        """Sekunden online pro MAC seit einem Zeitpunkt (aus den Sitzungen)."""
+        with self._lock:
+            return {r["mac"]: r["s"] or 0 for r in self.db.execute(
+                "SELECT mac, SUM(ende - MAX(start, ?)) AS s FROM sessions WHERE ende >= ? GROUP BY mac", (seit, seit))}
 
     def events_fuer(self, mac: str, limit: int = 50) -> list[dict]:
         with self._lock:
@@ -162,6 +169,8 @@ class Store:
                 if "arp" in b.quellen:
                     upd["arp_last"] = now
 
+                if b.ip and alt["last_ip"] and len(b.alle_ips) > 1 and alt["last_ip"] in b.alle_ips:
+                    b.ip = alt["last_ip"]  # Gerät antwortet für mehrere IPs: bei der bisherigen bleiben
                 if b.ip and b.ip != alt["last_ip"]:
                     if alt["last_ip"] and b.online:
                         infos.append({

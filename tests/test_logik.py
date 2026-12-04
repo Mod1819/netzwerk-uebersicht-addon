@@ -273,3 +273,12 @@ def test_fritz_static_ohne_nachsehen_ist_bitte_pruefen_und_reserviert_ist_sauber
     geraete, konf, _ = auswerten(s, plan(), 1000)
     assert [(k["kind"], k["mac"]) for k in konf] == [("pruefen", "aa:00:00:00:04:01")]
     assert next(g for g in geraete if g["mac"] == "e8:68:e7:00:04:02")["fest_art"] == "reserviert"
+
+
+def test_sonos_mit_mehreren_ips_ist_kein_ip_wechsel():
+    s = Store(":memory:")
+    s.apply(scanner.zusammenfuehren([("192.168.0.80", "aa:00:00:00:05:01", "Sonos")], []), 1000, OFF)
+    beob = scanner.zusammenfuehren([("192.168.0.81", "aa:00:00:00:05:01", "Sonos"),
+                                    ("192.168.0.80", "aa:00:00:00:05:01", "Sonos")], [])
+    assert s.apply(beob, 1100, OFF) == []
+    assert s.device("aa:00:00:00:05:01")["last_ip"] == "192.168.0.80"

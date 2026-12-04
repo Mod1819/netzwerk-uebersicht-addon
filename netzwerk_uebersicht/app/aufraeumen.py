@@ -132,15 +132,16 @@ def schritte(geraete: list[dict], plan: Netzplan, raster: list[dict], vorschlag:
                 grund = "ältere Shellys (1. Generation) die Änderung über die Schnittstelle nicht zuverlässig annehmen"
             else:
                 grund = "keine freie Ziel-IP mehr da ist"
+            ziel = ziele.pop(0) if art == "am_geraet" and ziele else None
             result.append({
                 "id": f"manuell:{g['mac']}", "art": "manuell", "typ": "anleitung", "mac": g["mac"],
                 "titel": f"{name} ({g['last_ip']}) von Hand umstellen",
                 "aenderung": f"Das geht nicht automatisch, weil {grund}. Am einfachsten: Bei {name} die IP-Einstellung "
                              f"auf „automatisch/DHCP“ stellen und die IP in der FRITZ!Box reservieren. {FRITZ_TIPP} "
                              f"Alternativ am Gerät eine freie feste IP ab {fest_von} eintragen"
-                             + (f", z. B. {ziele[0]}." if ziele else "."),
+                             + (f", für {name} vorgesehen: {ziel}." if ziel else "."),
                 "folgen": "",
-                "params": {},
+                "params": {"ziel": ziel} if ziel else {},
             })
     return result
 

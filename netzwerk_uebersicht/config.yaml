@@ -1,6 +1,6 @@
 name: "Netzwerk-Übersicht"
 description: "Welche IPs sind belegt, frei oder nie benutzt? Schlafende und wiederkehrende Geräte, WLAN/LAN, feste IPs und IP-Konflikte – mit FRITZ!Box-Anbindung."
-version: "0.5.0"
+version: "0.6.0"
 slug: "netzwerk_uebersicht"
 init: false
 url: "https://github.com/Mod1819/netzwerk-uebersicht-addon"
@@ -39,6 +39,7 @@ options:
   verschwunden_nach_tage: 30
   benachrichtigung: ""
   benachrichtigung_ab: "hoch"
+  ausfall_melden: true
   interface: ""
   netz: ""
   shelly_passwort: ""
@@ -55,6 +56,7 @@ schema:
   verschwunden_nach_tage: "int(1,365)"
   benachrichtigung: "str?"
   benachrichtigung_ab: "list(hoch|mittel)"
+  ausfall_melden: "bool?"
   interface: "str?"
   netz: "str?"
   shelly_passwort: "password?"
