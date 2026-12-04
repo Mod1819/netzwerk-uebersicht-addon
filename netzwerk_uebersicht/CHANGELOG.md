@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.1
+- Keine Übernahme-Warnung mehr, wenn dasselbe Gerät (gleicher Name) mit neuer MAC auftaucht
+
 ## 0.2.0
 - Gerätenamen direkt auf den Kacheln im IP-Raster, Infos beim Drüberfahren mit der Maus
 - Neue Ansicht „Liste nach Bereichen“ zum Aufklappen (feste IPs, Reservierungen, DHCP-Pool)

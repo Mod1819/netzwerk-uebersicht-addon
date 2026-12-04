@@ -19,7 +19,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))

@@ -67,6 +67,8 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
         statisch = g.get("address_source") == "static"
         if g.get("last_seen") is None and not statisch:
             continue  # nur alter FRITZ!Box-Eintrag, nie selbst gesehen: Lease ist vermutlich längst abgelaufen
+        if g.get("name") and g.get("name") == neu.get("name"):
+            continue  # gleicher Gerätename mit neuer MAC: dasselbe Gerät (getauscht, neu eingerichtet), kein Streit
         if statisch:
             text = (f"{anzeigename(neu)} benutzt {g['last_ip']}, die feste IP von {anzeigename(g)} "
                     f"({g['status']}). Wacht {anzeigename(g)} auf, gibt es einen IP-Konflikt.")

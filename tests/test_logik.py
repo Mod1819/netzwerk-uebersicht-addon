@@ -231,3 +231,13 @@ def test_migration_alter_datenbank(tmp_path):
     assert "fritz_active" in s.device("aa:00:00:00:00:90")
     s.apply([Beobachtung(mac="aa:00:00:00:00:90", ip="192.168.0.90", online=True)], 20, OFF)
     assert len(s.sessions("aa:00:00:00:00:90", 0)) == 1
+
+
+def test_gleicher_name_neue_mac_ist_keine_uebernahme():
+    s = Store(":memory:")
+    s.apply([Beobachtung(mac="aa:00:00:00:01:01", ip="192.168.0.233", online=False, name="shelly-bad",
+                         address_source="static", in_fritz=True),
+             Beobachtung(mac="aa:00:00:00:01:02", ip="192.168.0.233", online=True, name="shelly-bad",
+                         address_source="static", in_fritz=True)], 1000, OFF)
+    _, konf, _ = auswerten(s, plan(), 1000)
+    assert [k["kind"] for k in konf] == ["statisch_im_pool"]
