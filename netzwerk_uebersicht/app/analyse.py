@@ -36,8 +36,13 @@ def geraete_status(d: dict, now: float, offline_nach_s: float, verschwunden_nach
     }
 
 
+FRITZ_TIPP = ("In der FRITZ!Box unter Heimnetz → Netzwerk → Netzwerkverbindungen beim Gerät auf den Stift "
+              "tippen und „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken.")
+
+
 def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) -> list[dict]:
-    """Aktuell bestehende Konflikte und Risiken. Jeder Eintrag hat einen stabilen key."""
+    """Aktuell bestehende Konflikte und Risiken. Jeder Eintrag hat einen stabilen key,
+    eine kurze Überschrift (titel), eine Erklärung (text) und eine konkrete Empfehlung."""
     result: list[dict] = []
     nach_mac = {g["mac"]: g for g in geraete}
     aktiv = [g for g in geraete if not g.get("ignored")]
@@ -50,7 +55,11 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
         result.append({
             "key": f"doppelt:{ip}", "kind": "doppelt", "severity": "hoch", "ip": ip,
             "mac": sorted(macs)[0], "other_mac": ",".join(sorted(macs)[1:]),
-            "text": f"IP-Konflikt: {ip} wird gerade von mehreren Geräten benutzt ({namen}).",
+            "titel": "Zwei Geräte haben gerade dieselbe IP",
+            "text": f"IP-Konflikt: {ip} wird gerade von mehreren Geräten gleichzeitig benutzt ({namen}). "
+                    f"Mindestens eines davon ist deshalb nicht richtig erreichbar.",
+            "empfehlung": "Bei einem der Geräte ist die IP vermutlich fest am Gerät eingetragen. Stell es auf "
+                          "automatisch (DHCP) um und reserviere die IP stattdessen in der FRITZ!Box. " + FRITZ_TIPP,
         })
 
     online_nach_ip = {g["last_ip"]: g for g in aktiv if g["status"] == "online" and g.get("last_ip")}
@@ -69,35 +78,85 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
             continue  # nur alter FRITZ!Box-Eintrag, nie selbst gesehen: Lease ist vermutlich längst abgelaufen
         if g.get("name") and g.get("name") == neu.get("name"):
             continue  # gleicher Gerätename mit neuer MAC: dasselbe Gerät (getauscht, neu eingerichtet), kein Streit
+        a, n, ip = anzeigename(g), anzeigename(neu), g["last_ip"]
         if statisch:
-            text = (f"{anzeigename(neu)} benutzt {g['last_ip']}, die feste IP von {anzeigename(g)} "
-                    f"({g['status']}). Wacht {anzeigename(g)} auf, gibt es einen IP-Konflikt.")
+            titel = f"{n} sitzt auf der festen IP von {a}"
+            text = (f"{a} hat {ip} fest am Gerät eingestellt, ist aber gerade {g['status']}. In der Zwischenzeit hat "
+                    f"die FRITZ!Box {ip} an {n} vergeben. Sobald {a} wieder angeht, wollen beide dieselbe IP und "
+                    f"mindestens eines ist nicht erreichbar.")
+            empf = (f"Stell bei {a} die IP auf automatisch (DHCP) und reserviere {ip} in der FRITZ!Box für {a}. "
+                    + FRITZ_TIPP + f" Danach {n} einmal neu verbinden, dann bekommt es eine andere IP.")
         else:
-            text = (f"{anzeigename(neu)} hat {g['last_ip']} von {anzeigename(g)} ({g['status']}) übernommen. "
-                    f"{anzeigename(g)} bekommt beim Aufwachen eine neue IP. Tipp: in der FRITZ!Box "
-                    f"eine feste IP-Zuweisung für {anzeigename(g)} einrichten.")
+            titel = f"{n} hat die IP von {a} bekommen"
+            text = (f"{a} ist gerade {g['status']}. Die FRITZ!Box hat seine bisherige IP {ip} an {n} vergeben. "
+                    f"{a} bekommt beim nächsten Aufwachen eine neue IP. Integrationen in Home Assistant, die {a} "
+                    f"über die IP ansprechen, finden es dann nicht mehr.")
+            empf = f"Reserviere für {a} eine feste IP in der FRITZ!Box. " + FRITZ_TIPP
         result.append({
-            "key": f"uebernahme:{g['last_ip']}:{g['mac']}", "kind": "uebernahme",
-            "severity": "hoch" if statisch else "mittel", "ip": g["last_ip"],
-            "mac": neu["mac"], "other_mac": g["mac"], "text": text,
+            "key": f"uebernahme:{ip}:{g['mac']}", "kind": "uebernahme",
+            "severity": "hoch" if statisch else "mittel", "ip": ip,
+            "mac": neu["mac"], "other_mac": g["mac"], "titel": titel, "text": text, "empfehlung": empf,
         })
 
-    # C) Statische IP mitten im DHCP-Pool
+    # C) Feste IP am Gerät, aber mitten im DHCP-Bereich der FRITZ!Box
     for g in aktiv:
         if g.get("address_source") == "static" and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"]) \
                 and g["last_ip"] != plan.router and g["status"] != "verschwunden":
+            a, ip = anzeigename(g), g["last_ip"]
             result.append({
                 "key": f"statisch_im_pool:{g['mac']}", "kind": "statisch_im_pool", "severity": "mittel",
-                "ip": g["last_ip"], "mac": g["mac"],
-                "text": f"{anzeigename(g)} hat die feste IP {g['last_ip']}, die im DHCP-Bereich der FRITZ!Box liegt. "
-                        f"Die FRITZ!Box kann sie an ein anderes Gerät vergeben, solange es schläft.",
+                "ip": ip, "mac": g["mac"],
+                "titel": "Feste IP im automatischen Bereich",
+                "text": f"{a} hat die IP {ip} fest am Gerät eingestellt. Diese Adresse liegt aber in dem Bereich, aus "
+                        f"dem die FRITZ!Box automatisch IPs verteilt (DHCP-Bereich). Noch gibt es keinen Streit. Aber "
+                        f"wenn {a} mal aus ist oder schläft, kann die FRITZ!Box {ip} einem anderen Gerät geben.",
+                "empfehlung": f"Stell bei {a} die IP von „fest/statisch“ auf „automatisch/DHCP“ um und reserviere "
+                              f"{ip} in der FRITZ!Box für {a}. " + FRITZ_TIPP + f" Dann behält {a} die {ip} und die "
+                              f"FRITZ!Box vergibt sie nie an jemand anderen.",
             })
     return result
 
 
+def dhcp_vorschlag(geraete: list[dict], plan: Netzplan) -> dict | None:
+    """Wenn der DHCP-Bereich fast das ganze Netz belegt: Vorschlag für eine bessere Aufteilung."""
+    if len(plan.dhcp_pool) != 1:
+        return None
+    import ipaddress
+    start, ende = plan.dhcp_pool[0]
+    hosts = plan.netz.num_addresses - 2
+    if (ende - start + 1) < 0.6 * hosts:
+        return None
+    online = [g for g in geraete if g["status"] == "online" and g.get("last_ip") and plan.enthaelt(g["last_ip"])]
+    dhcp = [g for g in online if g.get("address_source") != "static"]
+    fest = sorted(int(ipaddress.IPv4Address(g["last_ip"])) for g in geraete
+                  if g.get("address_source") == "static" and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"])
+                  and g["status"] != "verschwunden")
+    if not fest:
+        return None
+    mindest = start + max(2 * len(dhcp), 60)        # Platz für doppelt so viele DHCP-Geräte wie heute
+    kandidaten = [f for f in fest if f >= mindest]
+    if not kandidaten:
+        return None
+    grenze = kandidaten[0]
+    rund = grenze - grenze % 10                     # auf eine runde Zahl abrunden, wenn dort keine feste IP liegt
+    if rund >= mindest and not any(rund <= f < grenze for f in fest):
+        grenze = rund
+    umziehen = [g for g in geraete if g.get("address_source") == "static" and g.get("last_ip")
+                and plan.im_dhcp_pool(g["last_ip"]) and int(ipaddress.IPv4Address(g["last_ip"])) < grenze
+                and g["status"] != "verschwunden"]
+    ip = lambda n: str(ipaddress.IPv4Address(n))  # noqa: E731
+    return {
+        "dhcp_von": ip(start), "dhcp_bis": ip(grenze - 1), "fest_von": ip(grenze), "fest_bis": ip(int(plan.netz.broadcast_address) - 1),
+        "dhcp_geraete": len(dhcp), "fest_im_pool": len(fest),
+        "umziehen": sorted(({"name": anzeigename(g), "ip": g["last_ip"], "mac": g["mac"]} for g in umziehen),
+                           key=lambda x: int(ipaddress.IPv4Address(x["ip"]))),
+    }
+
+
 def ip_raster(geraete: list[dict], historie: list[dict], plan: Netzplan, aktive_konflikte: list[dict]) -> list[dict]:
     """Eine Kachel pro Host-Adresse im Netz."""
-    konflikt_ips = {k["ip"] for k in aktive_konflikte if k["severity"] in ("hoch", "mittel")}
+    konflikt_ips = {k["ip"] for k in aktive_konflikte if k["severity"] == "hoch"}
+    risiko_ips = {k["ip"] for k in aktive_konflikte if k["severity"] == "mittel"}
     benutzt = {h["ip"] for h in historie}
     rang = {"online": 0, "schlafend": 1, "offline": 2, "verschwunden": 3}
     besitzer: dict[str, list[dict]] = {}
@@ -111,6 +170,8 @@ def ip_raster(geraete: list[dict], historie: list[dict], plan: Netzplan, aktive_
         haupt = liste[0] if liste else None
         if ip in konflikt_ips:
             status = "konflikt"
+        elif ip in risiko_ips:
+            status = "risiko"
         elif haupt and haupt["status"] in ("online", "schlafend", "offline"):
             status = haupt["status"]
         elif ip in benutzt or haupt:
@@ -121,7 +182,7 @@ def ip_raster(geraete: list[dict], historie: list[dict], plan: Netzplan, aktive_
             "ip": ip,
             "status": status,
             "zone": plan.zone(ip),
-            "quelle": (haupt or {}).get("address_source", "") if status in ("online", "schlafend", "offline", "konflikt") else "",
+            "quelle": (haupt or {}).get("address_source", "") if status in ("online", "schlafend", "offline", "konflikt", "risiko") else "",
             "geraete": [g["mac"] for g in liste],
         })
     return raster
@@ -149,7 +210,8 @@ def statistik(geraete: list[dict], raster: list[dict], aktive_konflikte: list[di
         "geraete_gesamt": len(geraete),
         "ips_frei": sum(1 for k in raster if k["status"] in ("nie_benutzt", "frei_benutzt")),
         "ips_nie_benutzt": zaehl("status", "nie_benutzt", raster),
-        "konflikte": sum(1 for k in aktive_konflikte if k["severity"] in ("hoch", "mittel")),
+        "konflikte": sum(1 for k in aktive_konflikte if k["severity"] == "hoch"),
+        "risiken": sum(1 for k in aktive_konflikte if k["severity"] == "mittel"),
     }
 
 

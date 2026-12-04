@@ -43,7 +43,7 @@ def test_parse_bereich_und_zonen():
 def test_ueberschneidung_mit_fritz_standardpool():
     p = plan(dhcp="192.168.0.20-192.168.0.200")
     w = p.ueberschneidungen()
-    assert len(w) == 2 and "DHCP-Pool" in w[0]
+    assert len(w) == 1 and "DHCP-Bereich" in w[0]   # Reservierungen dürfen im DHCP-Bereich liegen
 
 
 def test_zufalls_mac():
@@ -241,3 +241,22 @@ def test_gleicher_name_neue_mac_ist_keine_uebernahme():
                          address_source="static", in_fritz=True)], 1000, OFF)
     _, konf, _ = auswerten(s, plan(), 1000)
     assert "uebernahme" not in [k["kind"] for k in konf]
+
+
+def test_dhcp_vorschlag_wie_bei_daniel():
+    p = plan(dhcp="192.168.0.20-192.168.0.254")
+    s = Store(":memory:")
+    beob = [Beobachtung(mac=f"aa:00:00:00:02:{i:02x}", ip=f"192.168.0.{20 + i}", online=True, address_source="dhcp")
+            for i in range(58)]
+    for i, ip in enumerate([40, 47, 131, 159, 185, 200, 233, 251]):
+        beob.append(Beobachtung(mac=f"aa:00:00:00:03:{i:02x}", ip=f"192.168.0.{ip}", online=True,
+                                address_source="static", name=f"fest{ip}"))
+    s.apply(beob, 1000, OFF)
+    geraete = [analyse.geraete_status(d, 1000, OFF, WEG) for d in s.devices()]
+    v = analyse.dhcp_vorschlag(geraete, p)
+    assert v["dhcp_bis"] == "192.168.0.149" and v["fest_von"] == "192.168.0.150"
+    assert [x["ip"] for x in v["umziehen"]] == ["192.168.0.40", "192.168.0.47", "192.168.0.131"]
+    konf = analyse.konflikte(geraete, p, {})
+    assert all(k.get("empfehlung") and k.get("titel") for k in konf)
+    raster = analyse.ip_raster(geraete, s.ip_history(), p, konf)
+    assert next(k for k in raster if k["ip"] == "192.168.0.185")["status"] == "risiko"

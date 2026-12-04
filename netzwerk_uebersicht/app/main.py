@@ -19,7 +19,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -185,6 +185,7 @@ class Waechter:
             "raster": raster,
             "statistik": analyse.statistik(geraete, raster, konflikte),
             "naechste_freie": {z: analyse.naechste_freie(raster, z) for z in ("statisch", "reserviert")},
+            "dhcp_vorschlag": analyse.dhcp_vorschlag(geraete, plan),
         }
 
     def _melden(self, neu: list[dict]) -> None:

@@ -57,12 +57,12 @@ class Netzplan:
         if ip == self.router:
             return "router"
         n = int(ipaddress.IPv4Address(ip))
-        if _in(self.dhcp_pool, n):
-            return "dhcp"
         if _in(self.statisch, n):
             return "statisch"
         if _in(self.reserviert, n):
             return "reserviert"
+        if _in(self.dhcp_pool, n):
+            return "dhcp"
         return ""
 
     def im_dhcp_pool(self, ip: str) -> bool:
@@ -74,14 +74,15 @@ class Netzplan:
     def ueberschneidungen(self) -> list[str]:
         """Warnt, wenn der statische oder reservierte Bereich im DHCP-Pool liegt."""
         warnungen = []
-        for name, bereiche in (("statische", self.statisch), ("reservierte", self.reserviert)):
+        # Reservierungen dürfen im DHCP-Bereich liegen: die FRITZ!Box kennt sie und hält sie frei.
+        for name, bereiche in (("statische", self.statisch),):
             for a, b in bereiche:
                 for pa, pb in self.dhcp_pool:
                     if a <= pb and pa <= b:
                         warnungen.append(
-                            f"Der {name} Bereich {ipaddress.IPv4Address(a)}-{ipaddress.IPv4Address(b)} "
-                            f"überschneidet sich mit dem DHCP-Pool "
-                            f"{ipaddress.IPv4Address(pa)}-{ipaddress.IPv4Address(pb)}."
+                            f"Dein Bereich für feste IPs ({ipaddress.IPv4Address(a)} – {ipaddress.IPv4Address(b)}) "
+                            f"überschneidet sich mit dem DHCP-Bereich der FRITZ!Box "
+                            f"({ipaddress.IPv4Address(pa)} – {ipaddress.IPv4Address(pb)}). Siehe Vorschlag im Tab IP-Plan."
                         )
         return warnungen
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+- Jede Warnung mit Überschrift in Klartext, Erklärung und „Was tun?“ für genau dieses Gerät
+- Rot = akuter Konflikt, orange = Risiko (feste IP im automatischen Bereich, noch kein Streit)
+- Tab IP-Plan: konkreter Vorschlag, wie der DHCP-Bereich der FRITZ!Box aufgeteilt werden sollte, inkl. Liste der Geräte, die umziehen müssen
+- Reservierungen dürfen im DHCP-Bereich liegen, dafür gibt es keine Warnung mehr
+
 ## 0.2.1
 - Keine Übernahme-Warnung mehr, wenn dasselbe Gerät (gleicher Name) mit neuer MAC auftaucht
 
