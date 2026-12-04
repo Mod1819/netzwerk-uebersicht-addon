@@ -16,9 +16,9 @@ import logging
 import time
 
 import requests
-from requests.auth import HTTPBasicAuth, HTTPDigestAuth
+from requests.auth import HTTPDigestAuth
 
-from analyse import FRITZ_TIPP, anzeigename
+from analyse import FRITZ_TIPP, anzeigename, fest_art
 from netzplan import Netzplan, parse_bereich
 
 log = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ def ziel_aufteilung(geraete: list[dict], plan: Netzplan, vorschlag: dict | None)
         return None
     ip = lambda n: str(ipaddress.IPv4Address(n))  # noqa: E731
     umziehen = [{"name": anzeigename(g), "ip": g["last_ip"], "mac": g["mac"]} for g in geraete
-                if g.get("address_source") == "static" and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"])
+                if fest_art(g) in ("am_geraet", "unklar") and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"])
                 and g["status"] != "verschwunden" and not g.get("ignored")]
     umziehen.sort(key=lambda x: _int(x["ip"]))
     return {"dhcp_von": ip(start), "dhcp_bis": ip(ende), "fest_von": ip(ende + 1), "fest_bis": ip(letzter),
@@ -106,7 +106,10 @@ def schritte(geraete: list[dict], plan: Netzplan, raster: list[dict], vorschlag:
         if not g:
             continue
         name = anzeigename(g)
-        if ist_shelly(g) and g["status"] == "online" and ziele:
+        art = fest_art(g)
+        if art == "reserviert" or g.get("ignored"):
+            continue
+        if art == "am_geraet" and ist_shelly(g) and (g.get("shelly_gen") or 0) >= 2 and g["status"] == "online" and ziele:
             neu = ziele.pop(0)
             result.append({
                 "id": f"shelly:{g['mac']}", "art": "auto", "typ": "shelly_ip", "mac": g["mac"],
@@ -119,8 +122,16 @@ def schritte(geraete: list[dict], plan: Netzplan, raster: list[dict], vorschlag:
                 "params": {"alt": g["last_ip"], "neu": neu},
             })
         else:
-            grund = ("es gerade offline ist" if g["status"] != "online"
-                     else "es kein Shelly ist" if not ist_shelly(g) else "keine freie Ziel-IP mehr da ist")
+            if art == "unklar":
+                grund = "das Add-on nicht nachsehen kann, ob die IP am Gerät oder in der FRITZ!Box festgelegt ist"
+            elif g["status"] != "online":
+                grund = "es gerade offline ist"
+            elif not ist_shelly(g):
+                grund = "es kein Shelly ist"
+            elif (g.get("shelly_gen") or 0) < 2:
+                grund = "ältere Shellys (1. Generation) die Änderung über die Schnittstelle nicht zuverlässig annehmen"
+            else:
+                grund = "keine freie Ziel-IP mehr da ist"
             result.append({
                 "id": f"manuell:{g['mac']}", "art": "manuell", "typ": "anleitung", "mac": g["mac"],
                 "titel": f"{name} ({g['last_ip']}) von Hand umstellen",
@@ -184,16 +195,9 @@ def shelly_umstellen(mac: str, alt: str, neu: str, router: str, netzmaske: str, 
                 except requests.RequestException:
                     pass
         else:
-            if info.get("auth") and not passwort:
-                raise ShellyFehler("Der Shelly ist mit Passwort geschützt. Bitte 'shelly_passwort' in der Konfiguration "
-                                   "eintragen oder von Hand umstellen.")
-            auth = HTTPBasicAuth("admin", passwort) if info.get("auth") else None
-            params = {"enabled": 1, "ipv4_method": "static", "ip": neu, "gw": router, "mask": netzmaske, "dns": router}
-            try:
-                r = requests.get(f"http://{alt}/settings/sta", params=params, auth=auth, timeout=8)
-                r.raise_for_status()
-            except requests.ConnectionError:
-                pass  # Gen1 wechselt oft sofort die IP und bricht die Verbindung ab
+            raise ShellyFehler("Ältere Shellys (1. Generation) nehmen die Änderung über die Schnittstelle nicht "
+                               "zuverlässig an. Bitte im Shelly-Webinterface unter Internet & Security → WiFi Client "
+                               "von Hand umstellen.")
     except requests.HTTPError as e:
         if e.response is not None and e.response.status_code == 401:
             raise ShellyFehler("Passwort falsch oder fehlt (401). Nichts geändert.")

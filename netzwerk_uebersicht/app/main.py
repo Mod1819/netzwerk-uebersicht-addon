@@ -15,12 +15,13 @@ from flask import Flask, abort, jsonify, request, send_from_directory
 
 import analyse
 import aufraeumen
+import geraetecheck
 import ha
 import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -170,6 +171,7 @@ class Waechter:
         for info in self.store.apply(beob, now, offline_s):
             self.store.log_info(info, now)
 
+        self._geraete_fragen(now)
         self.arp_doppelt = scanner.arp_doppelte(arp)
         ansicht = self._auswerten(plan, now)
         neu = self.store.sync_events(ansicht["konflikte"], now)
@@ -185,6 +187,24 @@ class Waechter:
         log.info("Durchlauf: %d online, %d schlafend, %d freie IPs, %d Konflikte",
                  ansicht["statistik"]["online"], ansicht["statistik"]["schlafend"],
                  ansicht["statistik"]["ips_frei"], ansicht["statistik"]["konflikte"])
+
+    def _geraete_fragen(self, now: float) -> None:
+        """Shellys selbst nach ihrer IP-Einstellung fragen (höchstens alle 6 Stunden pro Gerät)."""
+        offline_s = self.opts["offline_nach_min"] * 60
+        kandidaten = [d for d in self.store.devices()
+                      if d.get("last_ip") and d.get("last_seen") and now - d["last_seen"] <= offline_s
+                      and aufraeumen.ist_shelly(d) and (not d.get("ip_modus_ts") or now - d["ip_modus_ts"] > 6 * 3600)]
+        if not kandidaten:
+            return
+        ergebnis = geraetecheck.pruefen(kandidaten)
+        for d in kandidaten:
+            a = ergebnis.get(d["mac"])
+            # Keine Antwort: in 30 Min. nochmal versuchen, bisherigen Wert behalten
+            if a is None:
+                self.store.set_ip_modus(d["mac"], d.get("ip_modus") or "", d.get("shelly_gen"), now - 6 * 3600 + 1800)
+            else:
+                self.store.set_ip_modus(d["mac"], a["modus"], a["gen"], now)
+        log.info("Shellys gefragt: %d, geantwortet: %d", len(kandidaten), len(ergebnis))
 
     def _auswerten(self, plan: Netzplan, now: float) -> dict:
         o = self.opts

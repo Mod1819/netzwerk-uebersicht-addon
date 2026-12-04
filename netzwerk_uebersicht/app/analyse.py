@@ -11,6 +11,16 @@ def anzeigename(d: dict) -> str:
     return d.get("custom_name") or d.get("name") or d.get("vendor") or d["mac"]
 
 
+def fest_art(g: dict) -> str:
+    """'reserviert' (in der FRITZ!Box, sauber), 'am_geraet' (am Gerät eingetragen), 'unklar' oder ''."""
+    modus = g.get("ip_modus") or ""
+    if modus == "static":
+        return "am_geraet"
+    if g.get("address_source") == "static":
+        return "reserviert" if modus == "dhcp" else "unklar"
+    return ""
+
+
 def geraete_status(d: dict, now: float, offline_nach_s: float, verschwunden_nach_s: float) -> dict:
     """Ergänzt ein Gerät um status, wiederkehrend und Rhythmus."""
     last = d.get("last_seen")
@@ -33,6 +43,7 @@ def geraete_status(d: dict, now: float, offline_nach_s: float, verschwunden_nach
         "wiederkehrend": gap_count >= WIEDERKEHREND_AB,
         "rhythmus_s": rhythmus,
         "zufalls_mac": ist_zufalls_mac(d["mac"]),
+        "fest_art": fest_art(d),
     }
 
 
@@ -73,9 +84,12 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
         neu = online_nach_ip.get(g["last_ip"])
         if not neu or neu["mac"] == g["mac"]:
             continue
-        statisch = g.get("address_source") == "static"
-        if g.get("last_seen") is None and not statisch:
-            continue  # nur alter FRITZ!Box-Eintrag, nie selbst gesehen: Lease ist vermutlich längst abgelaufen
+        art = fest_art(g)
+        if art == "reserviert":
+            continue  # die FRITZ!Box hält reservierte IPs frei; ein anderes Gerät dort ist ein alter Eintrag
+        statisch = art in ("am_geraet", "unklar")
+        if g.get("last_seen") is None and art != "am_geraet":
+            continue  # nur alter FRITZ!Box-Eintrag, nie selbst gesehen: vermutlich längst erledigt
         if g.get("name") and g.get("name") == neu.get("name"):
             continue  # gleicher Gerätename mit neuer MAC: dasselbe Gerät (getauscht, neu eingerichtet), kein Streit
         a, n, ip = anzeigename(g), anzeigename(neu), g["last_ip"]
@@ -94,25 +108,42 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
             empf = f"Reserviere für {a} eine feste IP in der FRITZ!Box. " + FRITZ_TIPP
         result.append({
             "key": f"uebernahme:{ip}:{g['mac']}", "kind": "uebernahme",
-            "severity": "hoch" if statisch else "mittel", "ip": ip,
+            "severity": "hoch" if art == "am_geraet" else "mittel", "ip": ip,
             "mac": neu["mac"], "other_mac": g["mac"], "titel": titel, "text": text, "empfehlung": empf,
         })
 
-    # C) Feste IP am Gerät, aber mitten im DHCP-Bereich der FRITZ!Box
+    # C) Feste IP im DHCP-Bereich: am Gerät eingetragen = Risiko, unklar = bitte prüfen, reserviert = sauber
     for g in aktiv:
-        if g.get("address_source") == "static" and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"]) \
-                and g["last_ip"] != plan.router and g["status"] != "verschwunden":
-            a, ip = anzeigename(g), g["last_ip"]
+        art = g.get("fest_art") or fest_art(g)
+        if art not in ("am_geraet", "unklar") or not g.get("last_ip") or not plan.im_dhcp_pool(g["last_ip"]) \
+                or g["last_ip"] == plan.router or g["status"] == "verschwunden":
+            continue
+        a, ip = anzeigename(g), g["last_ip"]
+        if art == "am_geraet":
             result.append({
                 "key": f"statisch_im_pool:{g['mac']}", "kind": "statisch_im_pool", "severity": "mittel",
                 "ip": ip, "mac": g["mac"],
-                "titel": "Feste IP im automatischen Bereich",
-                "text": f"{a} hat die IP {ip} fest am Gerät eingestellt. Diese Adresse liegt aber in dem Bereich, aus "
-                        f"dem die FRITZ!Box automatisch IPs verteilt (DHCP-Bereich). Noch gibt es keinen Streit. Aber "
-                        f"wenn {a} mal aus ist oder schläft, kann die FRITZ!Box {ip} einem anderen Gerät geben.",
-                "empfehlung": f"Stell bei {a} die IP von „fest/statisch“ auf „automatisch/DHCP“ um und reserviere "
-                              f"{ip} in der FRITZ!Box für {a}. " + FRITZ_TIPP + f" Dann behält {a} die {ip} und die "
-                              f"FRITZ!Box vergibt sie nie an jemand anderen.",
+                "titel": "Feste IP am Gerät, mitten im automatischen Bereich",
+                "text": f"{a} hat die IP {ip} selbst fest eingestellt (das Add-on hat am Gerät nachgesehen). Diese "
+                        f"Adresse liegt im Bereich, aus dem die FRITZ!Box automatisch IPs verteilt. Wenn {a} mal aus "
+                        f"ist oder schläft, kann die FRITZ!Box {ip} einem anderen Gerät geben.",
+                "empfehlung": f"Stell bei {a} die IP auf „automatisch/DHCP“ um und reserviere {ip} in der FRITZ!Box. "
+                              + FRITZ_TIPP + " Oder lass den Assistenten im Tab Aufräumen eine freie IP außerhalb "
+                              "des automatischen Bereichs eintragen.",
+            })
+        elif g.get("last_seen") is not None:
+            result.append({
+                "key": f"pruefen:{g['mac']}", "kind": "pruefen", "severity": "pruefen",
+                "ip": ip, "mac": g["mac"],
+                "titel": "Bitte prüfen: feste IP im automatischen Bereich",
+                "text": f"Die FRITZ!Box meldet für {a} eine feste IP ({ip}). Das kann zweierlei heißen: Entweder ist sie "
+                        f"in der FRITZ!Box mit „immer die gleiche IP“ reserviert, dann ist alles in Ordnung. Oder sie ist "
+                        f"am Gerät selbst eingetragen, dann kann es Streit geben. Bei diesem Gerät kann das Add-on "
+                        f"nicht selbst nachsehen.",
+                "empfehlung": f"Sieh in der FRITZ!Box bei {a} nach, ob „Diesem Netzwerkgerät immer die gleiche "
+                              f"IPv4-Adresse zuweisen“ angehakt ist. Wenn ja: alles gut, du kannst das Gerät in der "
+                              f"Geräteliste auf „ignorieren“ setzen. Wenn nein: am Gerät auf DHCP stellen und in der "
+                              f"FRITZ!Box reservieren.",
             })
     return result
 
@@ -129,7 +160,7 @@ def dhcp_vorschlag(geraete: list[dict], plan: Netzplan) -> dict | None:
     online = [g for g in geraete if g["status"] == "online" and g.get("last_ip") and plan.enthaelt(g["last_ip"])]
     dhcp = [g for g in online if g.get("address_source") != "static"]
     fest = sorted(int(ipaddress.IPv4Address(g["last_ip"])) for g in geraete
-                  if g.get("address_source") == "static" and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"])
+                  if fest_art(g) in ("am_geraet", "unklar") and g.get("last_ip") and plan.im_dhcp_pool(g["last_ip"])
                   and g["status"] != "verschwunden")
     if not fest:
         return None
@@ -141,7 +172,7 @@ def dhcp_vorschlag(geraete: list[dict], plan: Netzplan) -> dict | None:
     rund = grenze - grenze % 10                     # auf eine runde Zahl abrunden, wenn dort keine feste IP liegt
     if rund >= mindest and not any(rund <= f < grenze for f in fest):
         grenze = rund
-    umziehen = [g for g in geraete if g.get("address_source") == "static" and g.get("last_ip")
+    umziehen = [g for g in geraete if fest_art(g) in ("am_geraet", "unklar") and g.get("last_ip")
                 and plan.im_dhcp_pool(g["last_ip"]) and int(ipaddress.IPv4Address(g["last_ip"])) < grenze
                 and g["status"] != "verschwunden"]
     ip = lambda n: str(ipaddress.IPv4Address(n))  # noqa: E731
@@ -212,6 +243,7 @@ def statistik(geraete: list[dict], raster: list[dict], aktive_konflikte: list[di
         "ips_nie_benutzt": zaehl("status", "nie_benutzt", raster),
         "konflikte": sum(1 for k in aktive_konflikte if k["severity"] == "hoch"),
         "risiken": sum(1 for k in aktive_konflikte if k["severity"] == "mittel"),
+        "pruefen": sum(1 for k in aktive_konflikte if k["severity"] == "pruefen"),
     }
 
 

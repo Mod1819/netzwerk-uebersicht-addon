@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+- Das Add-on fragt jeden Shelly selbst, ob seine IP am Gerät fest eingetragen ist oder per DHCP kommt.
+  Die FRITZ!Box meldet nämlich auch Reservierungen („immer die gleiche IP“) als „fest“.
+- Reservierte Geräte gelten als sauber: keine Warnung, der Assistent fasst sie nicht an
+- Geräte, die nicht abgefragt werden können, stehen unter „Bitte prüfen“ statt unter „Risiko“
+- Assistent stellt nur noch Shellys ab Gen2 automatisch um, Gen1 als Anleitung (die Gen1-Schnittstelle lehnt die Änderung ab)
+
 ## 0.4.1
 - Assistent funktioniert auch, wenn der DHCP-Bereich in der FRITZ!Box schon verkleinert wurde: Shellys ziehen dann in den Bereich oberhalb davon
 - Neuer Schritt: Bereich für feste IPs im Add-on passend zur FRITZ!Box setzen

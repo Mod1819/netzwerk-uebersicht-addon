@@ -128,6 +128,7 @@ def test_feste_ip_eines_schlafenden_geraets_uebernommen():
     # Tür schläft, Laptop bekommt per DHCP dieselbe IP
     s.apply([Beobachtung(mac="aa:00:00:00:00:31", ip="192.168.0.170", online=True, name="Laptop",
                          address_source="dhcp")], 20000, OFF)
+    s.set_ip_modus("aa:00:00:00:00:30", "static", 2, 20000)   # am Gerät nachgesehen: feste IP
     geraete, konf, raster = auswerten(s, plan(), 20000)
     arten = sorted(k["kind"] for k in konf)
     assert arten == ["statisch_im_pool", "uebernahme"]
@@ -252,6 +253,7 @@ def test_dhcp_vorschlag_wie_bei_daniel():
         beob.append(Beobachtung(mac=f"aa:00:00:00:03:{i:02x}", ip=f"192.168.0.{ip}", online=True,
                                 address_source="static", name=f"fest{ip}"))
     s.apply(beob, 1000, OFF)
+    s.set_ip_modus("aa:00:00:00:03:04", "static", 2, 1000)   # .185 hat die IP am Gerät
     geraete = [analyse.geraete_status(d, 1000, OFF, WEG) for d in s.devices()]
     v = analyse.dhcp_vorschlag(geraete, p)
     assert v["dhcp_bis"] == "192.168.0.149" and v["fest_von"] == "192.168.0.150"
@@ -260,3 +262,14 @@ def test_dhcp_vorschlag_wie_bei_daniel():
     assert all(k.get("empfehlung") and k.get("titel") for k in konf)
     raster = analyse.ip_raster(geraete, s.ip_history(), p, konf)
     assert next(k for k in raster if k["ip"] == "192.168.0.185")["status"] == "risiko"
+
+
+def test_fritz_static_ohne_nachsehen_ist_bitte_pruefen_und_reserviert_ist_sauber():
+    s = Store(":memory:")
+    s.apply([Beobachtung(mac="aa:00:00:00:04:01", ip="192.168.0.160", online=True, name="iobroker", address_source="static"),
+             Beobachtung(mac="e8:68:e7:00:04:02", ip="192.168.0.161", online=True, name="shelly-x", address_source="static")],
+            1000, OFF)
+    s.set_ip_modus("e8:68:e7:00:04:02", "dhcp", 1, 1000)        # Shelly holt IP per DHCP -> FRITZ!Box-Reservierung
+    geraete, konf, _ = auswerten(s, plan(), 1000)
+    assert [(k["kind"], k["mac"]) for k in konf] == [("pruefen", "aa:00:00:00:04:01")]
+    assert next(g for g in geraete if g["mac"] == "e8:68:e7:00:04:02")["fest_art"] == "reserviert"

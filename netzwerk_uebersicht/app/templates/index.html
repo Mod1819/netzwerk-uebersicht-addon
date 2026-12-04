@@ -90,7 +90,7 @@ td.mono, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: #fff; white-space: nowrap; }
 .pill.online { background: var(--online); } .pill.schlafend { background: var(--schlafend); }
 .pill.offline { background: var(--offline); } .pill.verschwunden { background: transparent; color: var(--muted); border: 1px solid var(--line); }
-.pill.risiko { background: var(--warn); } .pill.hoch { background: var(--konflikt); } .pill.mittel { background: var(--warn); } .pill.info { background: var(--offline); }
+.pill.risiko { background: var(--warn); } .pill.pruefen { background: var(--schlafend); } .pill.hoch { background: var(--konflikt); } .pill.mittel { background: var(--warn); } .pill.info { background: var(--offline); }
 .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
 .filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
 .filter input, .filter select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
@@ -99,6 +99,7 @@ td.mono, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .event .zeit { color: var(--muted); font-size: 12px; }
 .warnung { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px; }
 .warnung.hoch { border-left-color: var(--konflikt); }
+.warnung.pruefen { border-left-color: var(--schlafend); }
 .warnung h4 { margin: 0 0 4px; font-size: 14px; }
 .warnung .tun { margin-top: 6px; padding: 8px 10px; background: var(--frei); border-radius: 8px; }
 .warnung .tun b { display: block; font-size: 12px; color: var(--muted); }
@@ -141,7 +142,7 @@ const filter = { text: "", status: "", verbindung: "" };
 const STATUS_TEXT = { online: "online", schlafend: "schlafend", offline: "offline", verschwunden: "verschwunden",
   konflikt: "akuter Konflikt", risiko: "Risiko (noch kein Streit)", frei_benutzt: "frei (schon benutzt)", nie_benutzt: "nie benutzt" };
 const ZONE_TEXT = { statisch: "liegt in deinem Bereich für feste IPs", reserviert: "liegt in deinem Bereich für Reservierungen", dhcp: "liegt im automatischen Bereich der FRITZ!Box (DHCP)", router: "Router" };
-const QUELLE_TEXT = { dhcp: "DHCP", static: "fest (statisch)" };
+const QUELLE_TEXT = { dhcp: "automatisch (DHCP)", static: "fest" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ipNum = (ip) => (ip || "").split(".").reduce((a, b) => a * 256 + (+b || 0), 0);
 
@@ -186,6 +187,7 @@ function zeichnen() {
     [s.ips_frei, `freie IPs (${s.ips_nie_benutzt} nie benutzt)`],
     [s.konflikte, "akute Konflikte", s.konflikte > 0],
     [s.risiken || 0, "Risiken (noch kein Streit)"],
+    [s.pruefen || 0, "bitte prüfen"],
   ].map(([w, t, a]) => `<div class="stat${a ? " alarm" : ""}"><b>${w}</b><span>${t}</span></div>`).join("");
   zeichneRaster(); zeichneGeraete(); zeichneWarnungen(); zeichnePlan(); zeichneAufraeumen();
 }
@@ -281,7 +283,7 @@ function zeichneBereichsListe() {
 }
 
 function warnKarte(x) {
-  return `<div class="warnung ${x.severity}"><h4>${x.severity === "hoch" ? "🔴" : "🟠"} ${esc(x.titel || x.text)}</h4>
+  return `<div class="warnung ${x.severity}"><h4>${x.severity === "hoch" ? "🔴" : x.severity === "pruefen" ? "🔵" : "🟠"} ${esc(x.titel || x.text)}</h4>
     <div>${esc(x.text)}</div>${x.empfehlung ? `<div class="tun"><b>Was tun?</b>${esc(x.empfehlung)}</div>` : ""}</div>`;
 }
 
@@ -326,6 +328,7 @@ async function zeigeGeraet(mac) {
         <span>MAC</span><span class="mono">${g.mac}${g.zufalls_mac ? " (private MAC)" : ""}</span>
         <span>Verbindung</span><span>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "unbekannt"}</span>
         <span>Vergabe</span><span>${QUELLE_TEXT[g.address_source] || "unbekannt"}</span>
+        <span>Feste IP</span><span>${{ reserviert: "in der FRITZ!Box reserviert (sauber)", am_geraet: "am Gerät eingetragen", unklar: "unklar (FRITZ!Box sagt fest, Gerät nicht abfragbar)" }[g.fest_art] || "nein"}</span>
         <span>Hersteller</span><span>${esc(g.vendor) || "–"}</span>
         <span>Name in der FRITZ!Box</span><span>${esc(g.name) || "–"}</span>
         <span>Zuerst gesehen</span><span>${g.first_seen ? new Date(g.first_seen * 1000).toLocaleString("de-DE") : "–"}</span>
@@ -395,7 +398,8 @@ async function speichern(mac, body) {
 
 function zeichneWarnungen() {
   const konf = daten.konflikte || [];
-  const akut = konf.filter((k) => k.severity === "hoch"), risiko = konf.filter((k) => k.severity === "mittel");
+  const akut = konf.filter((k) => k.severity === "hoch"), risiko = konf.filter((k) => k.severity === "mittel"),
+    pruefen = konf.filter((k) => k.severity === "pruefen");
   const alt = (daten.events || []).filter((e) => !e.active);
   const karte = (e) => `<div class="event erledigt"><span class="pill ${e.severity}">${e.severity === "info" ? "info" : "erledigt"}</span>
     <span class="zeit">${new Date(e.ts * 1000).toLocaleString("de-DE")}${e.resolved_ts ? ` · erledigt ${vorZeit(e.resolved_ts)}` : ""}</span>
@@ -405,6 +409,8 @@ function zeichneWarnungen() {
      ${akut.length ? akut.map(warnKarte).join("") : '<div class="leer">Keine akuten Konflikte. 👍</div>'}
      <h3>Risiken (${risiko.length})</h3><p class="meta">Noch kein Streit, aber so eingerichtet, dass es irgendwann knallen kann. Jede Karte sagt, was zu tun ist.</p>
      ${risiko.length ? risiko.map(warnKarte).join("") : '<div class="leer">Keine Risiken.</div>'}
+     <h3>Bitte prüfen (${pruefen.length})</h3><p class="meta">Die FRITZ!Box meldet hier eine feste IP, sagt aber nicht, ob sie in der FRITZ!Box reserviert ist (dann alles gut) oder am Gerät eingetragen. Bei Shellys sieht das Add-on selbst nach, bei diesen Geräten geht das nicht.</p>
+     ${pruefen.length ? pruefen.map(warnKarte).join("") : '<div class="leer">Nichts zu prüfen.</div>'}
      <h3>Verlauf</h3>${alt.length ? alt.map(karte).join("") : '<div class="leer">Noch nichts passiert.</div>'}`;
 }
 

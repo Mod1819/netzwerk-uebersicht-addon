@@ -82,7 +82,8 @@ class Store:
         self.db.executescript(SCHEMA)
         # Spalten, die nach 0.1.0 dazugekommen sind
         vorhanden = {r["name"] for r in self.db.execute("PRAGMA table_info(devices)")}
-        for spalte, typ in (("fritz_active", "INTEGER DEFAULT 0"), ("arp_last", "REAL")):
+        for spalte, typ in (("fritz_active", "INTEGER DEFAULT 0"), ("arp_last", "REAL"),
+                            ("ip_modus", "TEXT DEFAULT ''"), ("ip_modus_ts", "REAL"), ("shelly_gen", "INTEGER")):
             if spalte not in vorhanden:
                 self.db.execute(f"ALTER TABLE devices ADD COLUMN {spalte} {typ}")
         self.db.commit()
@@ -118,6 +119,12 @@ class Store:
             return [dict(r) for r in self.db.execute(
                 "SELECT * FROM events WHERE mac=? OR other_mac LIKE ? ORDER BY ts DESC LIMIT ?",
                 (mac, f"%{mac}%", limit))]
+
+    def set_ip_modus(self, mac: str, modus: str, gen: int | None, now: float) -> None:
+        with self._lock:
+            self.db.execute("UPDATE devices SET ip_modus=?, shelly_gen=?, ip_modus_ts=? WHERE mac=?",
+                            (modus, gen, now, mac))
+            self.db.commit()
 
     def ip_history(self) -> list[dict]:
         with self._lock:
