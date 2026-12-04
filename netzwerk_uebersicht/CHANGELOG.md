@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+- Neuer Tab „Aufräumen“: Assistent gegen IP-Konflikte, jeder Schritt nur nach Klick und Bestätigung
+  - DHCP-Bereich der FRITZ!Box verkleinern (über TR-064)
+  - Shellys (Gen1 und Gen2+) über ihre lokale Schnittstelle auf eine freie feste IP außerhalb des DHCP-Bereichs umstellen, mit Prüfung der MAC vorher und der Erreichbarkeit danach
+  - Alles andere als Anleitung zum Selbermachen
+- Neue Option `shelly_passwort` für Shellys mit Passwortschutz
+
 ## 0.3.0
 - Jede Warnung mit Überschrift in Klartext, Erklärung und „Was tun?“ für genau dieses Gerät
 - Rot = akuter Konflikt, orange = Risiko (feste IP im automatischen Bereich, noch kein Streit)

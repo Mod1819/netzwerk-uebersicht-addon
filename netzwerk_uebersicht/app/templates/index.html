@@ -123,11 +123,13 @@ a.link { color: var(--schlafend); cursor: pointer; text-decoration: underline; }
     <button data-tab="geraete">Geräte</button>
     <button data-tab="warnungen">Warnungen</button>
     <button data-tab="plan">IP-Plan</button>
+    <button data-tab="aufraeumen">Aufräumen</button>
   </nav>
   <section id="tab-raster"></section>
   <section id="tab-geraete" hidden></section>
   <section id="tab-warnungen" hidden></section>
   <section id="tab-plan" hidden></section>
+  <section id="tab-aufraeumen" hidden></section>
 </main>
 <div id="tip" hidden></div>
 <dialog id="geraet-dialog"></dialog>
@@ -185,7 +187,7 @@ function zeichnen() {
     [s.konflikte, "akute Konflikte", s.konflikte > 0],
     [s.risiken || 0, "Risiken (noch kein Streit)"],
   ].map(([w, t, a]) => `<div class="stat${a ? " alarm" : ""}"><b>${w}</b><span>${t}</span></div>`).join("");
-  zeichneRaster(); zeichneGeraete(); zeichneWarnungen(); zeichnePlan();
+  zeichneRaster(); zeichneGeraete(); zeichneWarnungen(); zeichnePlan(); zeichneAufraeumen();
 }
 
 let rasterAnsicht = "kacheln";
@@ -421,6 +423,39 @@ function vorschlagHtml() {
       Geräte mit automatischer IP oberhalb von ${v.dhcp_bis} bekommen nach und nach von selbst eine neue IP.</div></div>`;
 }
 
+let laeuft = null, letztesErgebnis = null;
+
+function zeichneAufraeumen() {
+  const liste = daten.aufraeumen || [], auto = liste.filter((x) => x.art === "auto"), hand = liste.filter((x) => x.art === "manuell");
+  const logb = (daten.aufraeum_log || []);
+  const karte = (x) => `<div class="warnung ${x.art === "auto" ? "vorschlag" : ""}"><h4>${esc(x.titel)}</h4>
+      <div>${esc(x.aenderung)}</div>${x.folgen ? `<div class="tun"><b>Was danach passiert</b>${esc(x.folgen)}</div>` : ""}
+      ${x.art === "auto" ? `<p><button data-run="${esc(x.id)}" ${laeuft ? "disabled" : ""}>${laeuft === x.id ? "läuft … (bis zu 1 Minute)" : "Ausführen"}</button></p>` : ""}</div>`;
+  $("#tab-aufraeumen").innerHTML = `
+    <div class="detail"><b>So funktioniert der Assistent:</b> Er schlägt Schritte vor, damit keine festen IPs mehr im automatischen Bereich
+    der FRITZ!Box liegen. Nichts passiert, bevor du bei einem Schritt auf <b>Ausführen</b> tippst und bestätigst. Erledigte Schritte
+    verschwinden nach dem nächsten Scan von selbst. Empfohlene Reihenfolge: zuerst den DHCP-Bereich, dann die Shellys, dann die restlichen Geräte von Hand.</div>
+    ${letztesErgebnis ? `<div class="banner ${letztesErgebnis.ok ? "hinweis" : "fehler"}">${letztesErgebnis.ok ? "✅" : "⚠️"} ${esc(letztesErgebnis.text)}</div>` : ""}
+    <h3>Kann das Add-on für dich erledigen (${auto.length})</h3>
+    ${auto.length ? auto.map(karte).join("") : '<div class="leer">Nichts mehr zu tun. 👍</div>'}
+    <h3>Musst du von Hand machen (${hand.length})</h3>
+    ${hand.length ? hand.map(karte).join("") : '<div class="leer">Nichts.</div>'}
+    ${logb.length ? `<h3>Erledigt</h3>${logb.map((e) => `<div class="event erledigt"><span class="pill ${e.ok ? "online" : "hoch"}">${e.ok ? "ok" : "Fehler"}</span>
+      <span class="zeit">${new Date(e.ts * 1000).toLocaleString("de-DE")}</span><div><b>${esc(e.titel)}</b><br>${esc(e.text)}</div></div>`).join("")}` : ""}`;
+  $("#tab-aufraeumen").querySelectorAll("[data-run]").forEach((b) => b.onclick = async () => {
+    const x = liste.find((y) => y.id === b.dataset.run);
+    if (!confirm(`${x.titel}\n\n${x.aenderung}\n\n${x.folgen}\n\nJetzt ausführen?`)) return;
+    laeuft = x.id; letztesErgebnis = null; zeichneAufraeumen();
+    try {
+      const r = await fetch("api/aufraeumen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: x.id, bestaetigt: true }) });
+      letztesErgebnis = await r.json();
+    } catch (e) { letztesErgebnis = { ok: false, text: "Keine Antwort vom Add-on. Bitte in einer Minute neu laden." }; }
+    laeuft = null;
+    setTimeout(laden, 6000);
+    await laden();
+  });
+}
+
 function zeichnePlan() {
   const p = daten.plan;
   if (!p) { $("#tab-plan").innerHTML = ""; return; }
@@ -430,7 +465,7 @@ function zeichnePlan() {
     <dt>Netz</dt><dd class="mono">${p.netz}</dd>
     <dt>Router</dt><dd class="mono">${p.router || "unbekannt"}</dd>
     <dt>DHCP-Pool (FRITZ!Box verteilt hier automatisch)</dt><dd class="mono">${b(p.dhcp_pool)}</dd>
-    <dt>Bereich für feste IPs (am Gerät eingestellt)</dt><dd class="mono">${b(p.statisch)}</dd>
+    <dt>Bereich für feste IPs (am Gerät eingestellt)</dt><dd class="mono">${b(p.statisch)}${p.override ? ' <span class="tag">vom Aufräum-Assistenten gesetzt</span>' : ""}</dd>
     <dt>Bereich für Reservierungen (in der FRITZ!Box „immer gleiche IP“)</dt><dd class="mono">${b(p.reserviert)}</dd>
     <dt>Nächste freie IP für ein festes Gerät</dt><dd class="mono">${n.statisch || "–"}</dd>
     <dt>Nächste freie IP für eine Reservierung</dt><dd class="mono">${n.reserviert || "–"}</dd>

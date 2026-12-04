@@ -14,12 +14,13 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 import analyse
+import aufraeumen
 import ha
 import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -42,7 +43,9 @@ DEFAULTS = {
     "verschwunden_nach_tage": 30,
     "benachrichtigung": "",
     "benachrichtigung_ab": "hoch",
+    "shelly_passwort": "",
 }
+PLAN_OVERRIDE = os.environ.get("PLAN_OVERRIDE", "/data/plan.json")
 
 
 def optionen() -> dict:
@@ -52,6 +55,14 @@ def optionen() -> dict:
             opts.update({k: v for k, v in json.load(f).items() if v is not None})
     except (OSError, ValueError):
         log.warning("Keine options.json gefunden, nutze Standardwerte")
+    try:  # vom Aufräum-Assistenten gesetzter Bereich für feste IPs
+        with open(PLAN_OVERRIDE) as f:
+            ov = json.load(f)
+        if ov.get("statischer_bereich"):
+            opts["statischer_bereich"] = ov["statischer_bereich"]
+            opts["_override"] = True
+    except (OSError, ValueError):
+        pass
     return opts
 
 
@@ -71,6 +82,8 @@ class Waechter:
         self.ansicht: dict = {}
         self._lock = threading.Lock()
         self._lauf = threading.Lock()
+        self._aufraeumen = threading.Lock()
+        self.aufraeum_log: list[dict] = []
 
     # ------------------------------------------------------------ Netzplan
     def _plan_bauen(self) -> tuple[Netzplan, str]:
@@ -185,7 +198,8 @@ class Waechter:
             "raster": raster,
             "statistik": analyse.statistik(geraete, raster, konflikte),
             "naechste_freie": {z: analyse.naechste_freie(raster, z) for z in ("statisch", "reserviert")},
-            "dhcp_vorschlag": analyse.dhcp_vorschlag(geraete, plan),
+            "dhcp_vorschlag": (vorschlag := analyse.dhcp_vorschlag(geraete, plan)),
+            "aufraeumen": aufraeumen.schritte(geraete, plan, raster, vorschlag),
         }
 
     def _melden(self, neu: list[dict]) -> None:
@@ -194,6 +208,50 @@ class Waechter:
             log.warning("Neuer Konflikt: %s", k["text"])
             if k["severity"] in stufen:
                 ha.benachrichtigen(self.opts["benachrichtigung"], "Netzwerk: IP-Konflikt", k["text"])
+
+    def ausfuehren(self, schritt_id: str) -> dict:
+        """Führt genau einen Schritt des Aufräum-Assistenten aus (nur nach Klick in der Oberfläche)."""
+        if not self._aufraeumen.acquire(blocking=False):
+            return {"ok": False, "text": "Es läuft schon ein anderer Schritt, bitte kurz warten."}
+        try:
+            schritt = next((x for x in self.ansicht.get("aufraeumen", []) if x["id"] == schritt_id), None)
+            if not schritt or schritt["art"] != "auto":
+                return {"ok": False, "text": "Diesen Schritt gibt es nicht mehr. Seite neu laden."}
+            p = schritt["params"]
+            try:
+                if schritt["typ"] == "shelly_ip":
+                    if not self.plan:
+                        raise aufraeumen.ShellyFehler("Netzplan noch nicht bereit.")
+                    belegt = [g for g in self.ansicht.get("geraete", [])
+                              if g.get("last_ip") == p["neu"] and g["mac"] != schritt["mac"]]
+                    if belegt:
+                        raise aufraeumen.ShellyFehler(f"{p['neu']} ist inzwischen belegt. Seite neu laden.")
+                    text = aufraeumen.shelly_umstellen(schritt["mac"], p["alt"], p["neu"], self.plan.router,
+                                                       str(self.plan.netz.netmask), self.opts.get("shelly_passwort", ""))
+                elif schritt["typ"] == "dhcp_bereich":
+                    if not self.fritz:
+                        raise aufraeumen.ShellyFehler("Kein FRITZ!Box-Zugang hinterlegt.")
+                    text = aufraeumen.dhcp_bereich_setzen(self.fritz, p["von"], p["bis"])
+                    v = self.ansicht.get("dhcp_vorschlag") or {}
+                    if v.get("fest_von"):
+                        with open(PLAN_OVERRIDE, "w") as f:
+                            json.dump({"statischer_bereich": f"{v['fest_von']}-{v['fest_bis']}"}, f)
+                        self.opts["statischer_bereich"] = f"{v['fest_von']}-{v['fest_bis']}"
+                        self.opts["_override"] = True
+                else:
+                    raise aufraeumen.ShellyFehler("Unbekannter Schritt.")
+                ok = True
+            except aufraeumen.ShellyFehler as e:
+                text, ok = str(e), False
+            eintrag = {"ts": time.time(), "titel": schritt["titel"], "ok": ok, "text": text}
+            self.aufraeum_log.insert(0, eintrag)
+            self.store.log_info({"kind": "aufraeumen", "mac": schritt.get("mac", ""), "ip": "",
+                                 "text": f"Aufräumen: {schritt['titel']} – {text}"}, time.time())
+            log.info("Aufräumen %s: %s", schritt["titel"], text)
+            threading.Thread(target=self.durchlauf, daemon=True).start()
+            return {"ok": ok, "text": text}
+        finally:
+            self._aufraeumen.release()
 
     def schleife(self) -> None:
         while True:
@@ -217,7 +275,8 @@ class Waechter:
                 "letzter_scan": self.letzter_scan,
                 "fehler": self.fehler,
                 "hinweise": self.hinweise,
-                "plan": self.plan.als_dict() if self.plan else None,
+                "plan": {**self.plan.als_dict(), "override": bool(self.opts.get("_override"))} if self.plan else None,
+                "aufraeum_log": self.aufraeum_log[:50],
                 "events": self.store.events(150),
                 **self.ansicht,
             }
@@ -272,6 +331,13 @@ def app_bauen(waechter: Waechter) -> Flask:
             abort(404)
         waechter.ansicht_neu()
         return jsonify({"ok": True})
+
+    @app.post("/api/aufraeumen")
+    def aufraeumen_schritt():
+        daten = request.get_json(silent=True) or {}
+        if not daten.get("bestaetigt") or not daten.get("id"):
+            abort(400)
+        return jsonify(waechter.ausfuehren(daten["id"]))
 
     @app.post("/api/scan")
     def scan_jetzt():
