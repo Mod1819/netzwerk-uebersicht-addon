@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Netzwerk-Übersicht</title>
+<style>
+:root {
+  --bg: #f4f5f7; --card: #ffffff; --text: #1c1f24; --muted: #6b7280; --line: #e3e5e8;
+  --online: #2e9d5b; --schlafend: #3b7dd8; --offline: #9aa5b4; --konflikt: #d64545;
+  --frei: #eef0f2; --nie: #ffffff; --router: #7c4dce; --warn: #d9822b;
+  --z-statisch: #7c4dce; --z-reserviert: #d9822b; --z-dhcp: #3b7dd8;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111317; --card: #1b1e24; --text: #e6e8eb; --muted: #9aa1ab; --line: #2b2f37;
+    --frei: #262a31; --nie: #1b1e24; --offline: #5d6673;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { padding: 16px 20px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+header h1 { font-size: 20px; margin: 0; }
+header .meta { color: var(--muted); font-size: 12px; }
+header button { margin-left: auto; }
+button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; }
+button:hover { border-color: var(--muted); }
+main { padding: 0 20px 40px; max-width: 1200px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin: 8px 0 16px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.stat b { display: block; font-size: 22px; }
+.stat span { color: var(--muted); font-size: 12px; }
+.stat.alarm b { color: var(--konflikt); }
+.banner { border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--line); background: var(--card); }
+.banner.fehler { border-color: var(--konflikt); }
+.banner.hinweis { border-color: var(--warn); }
+nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; overflow-x: auto; }
+nav button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 12px; white-space: nowrap; }
+nav button.aktiv { border-bottom-color: var(--schlafend); font-weight: 600; }
+.legende { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
+.legende i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; border: 1px solid var(--line); }
+.raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; }
+.kachel { position: relative; height: 40px; border-radius: 6px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; border-bottom-width: 3px; }
+.kachel.online { background: var(--online); color: #fff; border-color: transparent; }
+.kachel.schlafend { background: var(--schlafend); color: #fff; border-color: transparent; }
+.kachel.offline { background: var(--offline); color: #fff; border-color: transparent; }
+.kachel.konflikt { background: var(--konflikt); color: #fff; border-color: transparent; animation: puls 1.6s infinite; }
+.kachel.frei_benutzt { background: var(--frei); }
+.kachel.nie_benutzt { background: var(--nie); border-style: dashed; color: var(--muted); }
+.kachel.z-router { outline: 2px solid var(--router); }
+.kachel.z-statisch { border-bottom-color: var(--z-statisch); border-bottom-style: solid; }
+.kachel.z-reserviert { border-bottom-color: var(--z-reserviert); border-bottom-style: solid; }
+.kachel.z-dhcp { border-bottom-color: var(--z-dhcp); border-bottom-style: solid; }
+.kachel .fest { position: absolute; top: 1px; right: 3px; font-size: 9px; font-weight: 700; }
+.kachel.gewaehlt { box-shadow: 0 0 0 2px var(--text); }
+@keyframes puls { 50% { opacity: .65; } }
+.detail { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 14px; }
+.detail h3 { margin: 0 0 6px; font-size: 15px; }
+table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+td.mono, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.tabelle-wrap { overflow-x: auto; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: #fff; white-space: nowrap; }
+.pill.online { background: var(--online); } .pill.schlafend { background: var(--schlafend); }
+.pill.offline { background: var(--offline); } .pill.verschwunden { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.pill.hoch { background: var(--konflikt); } .pill.mittel { background: var(--warn); } .pill.info { background: var(--offline); }
+.tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
+.filter { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
+.filter input, .filter select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; }
+.event { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
+.event.erledigt { opacity: .6; }
+.event .zeit { color: var(--muted); font-size: 12px; }
+.leer { color: var(--muted); padding: 20px 0; }
+.plan dt { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.plan dd { margin: 2px 0 0; }
+a.link { color: var(--schlafend); cursor: pointer; text-decoration: underline; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Netzwerk-Übersicht</h1>
+  <span class="meta" id="meta">lädt…</span>
+  <button id="scan">Jetzt scannen</button>
+</header>
+<main>
+  <div id="banner"></div>
+  <div class="stats" id="stats"></div>
+  <nav id="tabs">
+    <button data-tab="raster" class="aktiv">IP-Raster</button>
+    <button data-tab="geraete">Geräte</button>
+    <button data-tab="warnungen">Warnungen</button>
+    <button data-tab="plan">IP-Plan</button>
+  </nav>
+  <section id="tab-raster"></section>
+  <section id="tab-geraete" hidden></section>
+  <section id="tab-warnungen" hidden></section>
+  <section id="tab-plan" hidden></section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+let daten = null, gewaehlt = null, sortierung = { feld: "ip", auf: true };
+const filter = { text: "", status: "", verbindung: "" };
+
+const STATUS_TEXT = { online: "online", schlafend: "schlafend", offline: "offline", verschwunden: "verschwunden",
+  konflikt: "Konflikt", frei_benutzt: "frei (schon benutzt)", nie_benutzt: "nie benutzt" };
+const ZONE_TEXT = { statisch: "Bereich: feste IPs", reserviert: "Bereich: Reservierungen", dhcp: "DHCP-Pool", router: "Router" };
+const QUELLE_TEXT = { dhcp: "DHCP", static: "fest (statisch)" };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ipNum = (ip) => (ip || "").split(".").reduce((a, b) => a * 256 + (+b || 0), 0);
+
+function vorZeit(ts) {
+  if (!ts) return "nie";
+  const s = Date.now() / 1000 - ts;
+  if (s < 90) return "gerade eben";
+  if (s < 3600) return `vor ${Math.round(s / 60)} Min.`;
+  if (s < 86400 * 2) return `vor ${Math.round(s / 3600)} Std.`;
+  return `vor ${Math.round(s / 86400)} Tagen`;
+}
+function dauer(s) {
+  if (!s) return "";
+  if (s < 3600) return `${Math.round(s / 60)} Min.`;
+  if (s < 86400 * 2) return `${Math.round(s / 3600)} Std.`;
+  return `${Math.round(s / 86400)} Tage`;
+}
+const geraetNach = () => Object.fromEntries((daten.geraete || []).map((g) => [g.mac, g]));
+
+async function laden() {
+  try {
+    const r = await fetch("api/uebersicht");
+    daten = await r.json();
+    zeichnen();
+  } catch (e) {
+    $("#meta").textContent = "Keine Verbindung zum Add-on";
+  }
+}
+
+function zeichnen() {
+  const d = daten;
+  $("#meta").textContent = `Version ${d.version} · ${d.plan ? d.plan.netz : ""} · letzter Scan ${vorZeit(d.letzter_scan)}`;
+  $("#banner").innerHTML =
+    (d.fehler || []).map((f) => `<div class="banner fehler">⚠️ ${esc(f)}</div>`).join("") +
+    (d.hinweise || []).concat(d.plan ? d.plan.warnungen : []).map((f) => `<div class="banner hinweis">${esc(f)}</div>`).join("");
+  const s = d.statistik;
+  if (!s) { $("#stats").innerHTML = `<div class="leer">Erster Scan läuft…</div>`; return; }
+  $("#stats").innerHTML = [
+    [s.online, `online (${s.online_wlan} WLAN, ${s.online_lan} LAN)`],
+    [s.schlafend, "schlafend"],
+    [s.offline + s.verschwunden, "offline / verschwunden"],
+    [s.ips_frei, `freie IPs (${s.ips_nie_benutzt} nie benutzt)`],
+    [s.konflikte, "Konflikte", s.konflikte > 0],
+  ].map(([w, t, a]) => `<div class="stat${a ? " alarm" : ""}"><b>${w}</b><span>${t}</span></div>`).join("");
+  zeichneRaster(); zeichneGeraete(); zeichneWarnungen(); zeichnePlan();
+}
+
+function zeichneRaster() {
+  const d = daten, gm = geraetNach();
+  const leg = [["online", "online"], ["schlafend", "schlafend"], ["offline", "offline, IP belegt"], ["konflikt", "Konflikt"],
+    ["frei", "frei (schon benutzt)"], ["nie", "nie benutzt"]]
+    .map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join("") +
+    `<span><i style="border-bottom:3px solid var(--z-statisch)"></i>Bereich feste IPs</span>` +
+    `<span><i style="border-bottom:3px solid var(--z-reserviert)"></i>Bereich Reservierungen</span>` +
+    `<span><i style="border-bottom:3px solid var(--z-dhcp)"></i>DHCP-Pool</span><span><b>F</b> = feste IP</span>`;
+  const kacheln = (d.raster || []).map((k) => {
+    const g = gm[k.geraete[0]];
+    const titel = `${k.ip} · ${STATUS_TEXT[k.status]}${g ? " · " + g.anzeigename : ""}`;
+    return `<div class="kachel ${k.status} ${k.zone ? "z-" + k.zone : ""} ${gewaehlt === k.ip ? "gewaehlt" : ""}" data-ip="${k.ip}" title="${esc(titel)}">` +
+      `${k.ip.split(".").pop()}${k.quelle === "static" ? '<span class="fest">F</span>' : ""}</div>`;
+  }).join("");
+  $("#tab-raster").innerHTML = `<div class="legende">${leg}</div><div class="raster">${kacheln}</div><div id="detail"></div>`;
+  $("#tab-raster").querySelectorAll(".kachel").forEach((el) => el.onclick = () => { gewaehlt = el.dataset.ip; zeichneRaster(); });
+  if (gewaehlt) zeichneDetail(gewaehlt);
+}
+
+function zeichneDetail(ip) {
+  const k = daten.raster.find((x) => x.ip === ip), gm = geraetNach();
+  if (!k) return;
+  const konf = (daten.konflikte || []).filter((x) => x.ip === ip);
+  const geraete = k.geraete.map((m) => gm[m]).filter(Boolean);
+  $("#detail").innerHTML = `<div class="detail"><h3 class="mono">${ip}</h3>
+    <div>${STATUS_TEXT[k.status]}${k.zone ? ` · ${ZONE_TEXT[k.zone]}` : ""}</div>
+    ${konf.map((x) => `<p><span class="pill ${x.severity}">${x.severity}</span> ${esc(x.text)}</p>`).join("")}
+    ${geraete.length ? geraete.map((g) => `<p><b>${esc(g.anzeigename)}</b> <span class="pill ${g.status}">${g.status}</span>
+      ${g.wiederkehrend ? `<span class="tag">wiederkehrend, ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}<br>
+      <span class="mono">${g.mac}</span> · ${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "Verbindung unbekannt"}
+      · ${QUELLE_TEXT[g.address_source] || "Vergabe unbekannt"} · zuletzt gesehen ${vorZeit(g.last_seen)}
+      ${g.vendor ? `· ${esc(g.vendor)}` : ""}</p>`).join("")
+      : `<p>Diese IP ist frei. ${k.status === "nie_benutzt" ? "Sie wurde noch nie benutzt." : "Sie wurde früher schon benutzt."}
+         ${k.zone === "dhcp" ? "Sie liegt im DHCP-Pool, also nicht fest vergeben." : "Du kannst sie fest vergeben."}</p>`}
+  </div>`;
+}
+
+function zeichneGeraete() {
+  let liste = (daten.geraete || []).slice();
+  const t = filter.text.toLowerCase();
+  liste = liste.filter((g) =>
+    (!t || [g.anzeigename, g.mac, g.last_ip, g.vendor, g.name].join(" ").toLowerCase().includes(t)) &&
+    (!filter.status || g.status === filter.status || (filter.status === "wiederkehrend" && g.wiederkehrend)) &&
+    (!filter.verbindung || g.interface === filter.verbindung));
+  const f = sortierung.feld, dir = sortierung.auf ? 1 : -1;
+  const wert = (g) => f === "ip" ? ipNum(g.last_ip) : f === "last_seen" ? (g.last_seen || 0) : String(g[f] || "").toLowerCase();
+  liste.sort((a, b) => (wert(a) > wert(b) ? 1 : wert(a) < wert(b) ? -1 : 0) * dir);
+  const kopf = [["anzeigename", "Gerät"], ["ip", "IP"], ["status", "Status"], ["interface", "Verbindung"],
+    ["address_source", "Vergabe"], ["last_seen", "Zuletzt gesehen"], ["mac", "MAC"]];
+  $("#tab-geraete").innerHTML = `<div class="filter">
+      <input id="f-text" placeholder="Suchen…" value="${esc(filter.text)}">
+      <select id="f-status"><option value="">Alle Status</option>${["online", "schlafend", "wiederkehrend", "offline", "verschwunden"]
+        .map((s) => `<option ${filter.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
+      <select id="f-verb"><option value="">WLAN und LAN</option><option value="wlan" ${filter.verbindung === "wlan" ? "selected" : ""}>nur WLAN</option>
+        <option value="lan" ${filter.verbindung === "lan" ? "selected" : ""}>nur LAN</option></select>
+      <span class="meta">${liste.length} Geräte</span></div>
+    <div class="tabelle-wrap"><table><thead><tr>${kopf.map(([k, n]) => `<th data-feld="${k}">${n}${sortierung.feld === k ? (sortierung.auf ? " ▲" : " ▼") : ""}</th>`).join("")}<th></th></tr></thead>
+    <tbody>${liste.map((g) => `<tr${g.ignored ? ' style="opacity:.5"' : ""}>
+      <td><b>${esc(g.anzeigename)}</b>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}</td>
+      <td class="mono">${esc(g.last_ip) || "–"}</td>
+      <td><span class="pill ${g.status}">${g.status}</span></td>
+      <td>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "–"}</td>
+      <td>${QUELLE_TEXT[g.address_source] || "–"}</td>
+      <td>${vorZeit(g.last_seen)}</td>
+      <td class="mono">${g.mac}</td>
+      <td><a class="link" data-name="${g.mac}">Name</a> · <a class="link" data-ign="${g.mac}">${g.ignored ? "beachten" : "ignorieren"}</a></td>
+    </tr>`).join("")}</tbody></table></div>`;
+  const ti = $("#f-text");
+  ti.oninput = (e) => { filter.text = e.target.value; zeichneGeraete(); const n = $("#f-text"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); };
+  $("#f-status").onchange = (e) => { filter.status = e.target.value; zeichneGeraete(); };
+  $("#f-verb").onchange = (e) => { filter.verbindung = e.target.value; zeichneGeraete(); };
+  $("#tab-geraete").querySelectorAll("th[data-feld]").forEach((th) => th.onclick = () => {
+    sortierung = { feld: th.dataset.feld, auf: sortierung.feld === th.dataset.feld ? !sortierung.auf : true }; zeichneGeraete();
+  });
+  $("#tab-geraete").querySelectorAll("[data-name]").forEach((a) => a.onclick = async () => {
+    const g = geraetNach()[a.dataset.name];
+    const name = prompt(`Eigener Name für ${g.anzeigename} (leer = automatisch):`, g.custom_name || "");
+    if (name === null) return;
+    await speichern(g.mac, { custom_name: name });
+  });
+  $("#tab-geraete").querySelectorAll("[data-ign]").forEach((a) => a.onclick = async () => {
+    const g = geraetNach()[a.dataset.ign];
+    await speichern(g.mac, { ignored: !g.ignored });
+  });
+}
+
+async function speichern(mac, body) {
+  await fetch(`api/geraet/${encodeURIComponent(mac)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  await laden();
+}
+
+function zeichneWarnungen() {
+  const ev = daten.events || [];
+  const aktiv = ev.filter((e) => e.active), alt = ev.filter((e) => !e.active);
+  const karte = (e) => `<div class="event ${e.active ? "" : "erledigt"}"><span class="pill ${e.severity}">${e.severity}</span>
+    <span class="zeit">${new Date(e.ts * 1000).toLocaleString("de-DE")}${e.resolved_ts ? ` · erledigt ${vorZeit(e.resolved_ts)}` : ""}</span>
+    <div>${esc(e.text)}</div></div>`;
+  $("#tab-warnungen").innerHTML =
+    `<h3>Aktuell</h3>${aktiv.length ? aktiv.map(karte).join("") : '<div class="leer">Keine Konflikte. 👍</div>'}` +
+    `<h3>Verlauf</h3>${alt.length ? alt.map(karte).join("") : '<div class="leer">Noch nichts passiert.</div>'}`;
+}
+
+function zeichnePlan() {
+  const p = daten.plan;
+  if (!p) { $("#tab-plan").innerHTML = ""; return; }
+  const b = (l) => l.length ? l.map(([a, z]) => a === z ? a : `${a} – ${z}`).join(", ") : "nicht festgelegt";
+  const n = daten.naechste_freie || {};
+  $("#tab-plan").innerHTML = `<div class="detail plan"><dl>
+    <dt>Netz</dt><dd class="mono">${p.netz}</dd>
+    <dt>Router</dt><dd class="mono">${p.router || "unbekannt"}</dd>
+    <dt>DHCP-Pool (FRITZ!Box verteilt hier automatisch)</dt><dd class="mono">${b(p.dhcp_pool)}</dd>
+    <dt>Bereich für feste IPs (am Gerät eingestellt)</dt><dd class="mono">${b(p.statisch)}</dd>
+    <dt>Bereich für Reservierungen (in der FRITZ!Box „immer gleiche IP“)</dt><dd class="mono">${b(p.reserviert)}</dd>
+    <dt>Nächste freie IP für ein festes Gerät</dt><dd class="mono">${n.statisch || "–"}</dd>
+    <dt>Nächste freie IP für eine Reservierung</dt><dd class="mono">${n.reserviert || "–"}</dd>
+  </dl><p class="meta">Die Bereiche stellst du in der Konfiguration des Add-ons ein. Regel: Feste IPs und Reservierungen
+  liegen nie im DHCP-Pool. Dann kann die FRITZ!Box sie nicht an ein anderes Gerät geben, während ein Gerät schläft.</p></div>`;
+}
+
+document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("aktiv", x === b));
+  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + b.dataset.tab);
+});
+$("#scan").onclick = async () => { $("#scan").disabled = true; await fetch("api/scan", { method: "POST" }); setTimeout(() => { $("#scan").disabled = false; laden(); }, 8000); };
+laden();
+setInterval(laden, 30000);
+</script>
+</body>
+</html>

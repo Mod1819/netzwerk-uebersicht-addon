@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Netzwerk-Übersicht – IP-Belegung, schlafende Geräte und IP-Konflikte für Home Assistant."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request, send_from_directory
+
+import analyse
+import ha
+import scanner
+from netzplan import Netzplan, parse_bereich
+from store import Store
+
+VERSION = "0.1.0"
+OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
+DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
+PORT = int(os.environ.get("PORT", "8471"))
+INGRESS_IPS = {"172.30.32.2", "127.0.0.1"}
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+log = logging.getLogger("netzwerk")
+
+DEFAULTS = {
+    "fritz_host": "",
+    "fritz_user": "",
+    "fritz_password": "",
+    "scan_intervall_sek": 120,
+    "interface": "",
+    "netz": "",
+    "dhcp_bereich": "",
+    "statischer_bereich": "",
+    "reservierter_bereich": "",
+    "offline_nach_min": 10,
+    "verschwunden_nach_tage": 30,
+    "benachrichtigung": "",
+    "benachrichtigung_ab": "hoch",
+}
+
+
+def optionen() -> dict:
+    opts = dict(DEFAULTS)
+    try:
+        with open(OPTIONS_PATH) as f:
+            opts.update({k: v for k, v in json.load(f).items() if v is not None})
+    except (OSError, ValueError):
+        log.warning("Keine options.json gefunden, nutze Standardwerte")
+    return opts
+
+
+class Waechter:
+    """Läuft im Hintergrund: scannen, merken, auswerten, an HA melden."""
+
+    def __init__(self, opts: dict, store: Store):
+        self.opts = opts
+        self.store = store
+        self.fritz = None  # wird beim ersten Durchlauf angelegt, wenn der Router bekannt ist
+        self.plan: Netzplan | None = None
+        self.letzter_scan: float | None = None
+        self.fehler: list[str] = []
+        self.hinweise: list[str] = []
+        self.arp_doppelt: dict[str, set] = {}
+        self.ansicht: dict = {}
+        self._lock = threading.Lock()
+        self._lauf = threading.Lock()
+
+    # ------------------------------------------------------------ Netzplan
+    def _plan_bauen(self) -> tuple[Netzplan, str]:
+        o = self.opts
+        iface, gateway = scanner.standard_interface()
+        iface = o["interface"] or iface
+        self.hinweise = []
+        if o["netz"]:
+            netz = ipaddress.IPv4Network(o["netz"], strict=False)
+        else:
+            eigen = scanner.interface_netz(iface) if iface else None
+            if eigen is None:
+                raise RuntimeError("Konnte das Heimnetz nicht erkennen. Bitte 'netz' in der Konfiguration setzen.")
+            netz = eigen.network
+            if netz.prefixlen < 22:
+                netz = ipaddress.IPv4Network(f"{eigen.ip}/24", strict=False)
+                self.hinweise.append(f"Netz ist sehr groß, scanne nur {netz}. Mit 'netz' anpassbar.")
+        router = o["fritz_host"] or gateway
+        plan = Netzplan(netz=netz, router=router,
+                        statisch=parse_bereich(o["statischer_bereich"]),
+                        reserviert=parse_bereich(o["reservierter_bereich"]),
+                        dhcp_pool=parse_bereich(o["dhcp_bereich"]))
+        if self.fritz is None and router and (o["fritz_user"] or o["fritz_password"]):
+            self.fritz = scanner.Fritz(router, o["fritz_user"], o["fritz_password"])
+        if not plan.dhcp_pool and self.fritz:
+            bereich = self.fritz.dhcp_bereich()
+            if bereich:
+                plan.dhcp_pool = parse_bereich(f"{bereich[0]}-{bereich[1]}")
+        if not plan.dhcp_pool:
+            self.hinweise.append("DHCP-Bereich unbekannt. In der Konfiguration 'dhcp_bereich' eintragen "
+                                 "oder FRITZ!Box-Zugang hinterlegen.")
+        return plan, iface
+
+    # ------------------------------------------------------------ Durchlauf
+    def durchlauf(self) -> None:
+        if not self._lauf.acquire(blocking=False):
+            return  # läuft schon
+        try:
+            self._durchlauf()
+        finally:
+            self._lauf.release()
+
+    def _durchlauf(self) -> None:
+        fehler = []
+        now = time.time()
+        try:
+            plan, iface = self._plan_bauen()
+        except Exception as e:
+            self.fehler = [str(e)]
+            log.error("Netzplan: %s", e)
+            return
+
+        arp = []
+        try:
+            arp = scanner.arp_scan(iface, str(plan.netz))
+            eigen = scanner.interface_netz(iface)
+            mac = scanner.interface_mac(iface)
+            if eigen and mac:  # das eigene Gerät antwortet sich selbst nicht
+                arp.append((str(eigen.ip), mac, ""))
+        except Exception as e:
+            fehler.append(f"ARP-Scan: {e}")
+            log.warning("ARP-Scan: %s", e)
+
+        fritz = []
+        if self.fritz:
+            try:
+                fritz = self.fritz.hosts()
+            except Exception as e:
+                fehler.append(f"FRITZ!Box: {e}")
+                log.warning("FRITZ!Box: %s", e)
+        else:
+            self.hinweise.append("Kein FRITZ!Box-Zugang hinterlegt: WLAN/LAN und DHCP/statisch sind dann unbekannt.")
+
+        if not arp and not fritz:
+            self.fehler = fehler or ["Keine Daten: weder ARP-Scan noch FRITZ!Box lieferten etwas."]
+            return
+
+        beob = [b for b in scanner.zusammenfuehren(arp, fritz) if not b.ip or plan.enthaelt(b.ip)]
+        offline_s = self.opts["offline_nach_min"] * 60
+        for info in self.store.apply(beob, now, offline_s):
+            self.store.log_info(info, now)
+
+        self.arp_doppelt = scanner.arp_doppelte(arp)
+        ansicht = self._auswerten(plan, now)
+        neu = self.store.sync_events(ansicht["konflikte"], now)
+        self._melden(neu)
+        ha.sensoren_senden(ansicht["statistik"], ansicht["konflikte"], ansicht["naechste_freie"])
+        self.store.cleanup(now)
+
+        with self._lock:
+            self.plan = plan
+            self.letzter_scan = now
+            self.fehler = fehler
+            self.ansicht = ansicht
+        log.info("Durchlauf: %d online, %d schlafend, %d freie IPs, %d Konflikte",
+                 ansicht["statistik"]["online"], ansicht["statistik"]["schlafend"],
+                 ansicht["statistik"]["ips_frei"], ansicht["statistik"]["konflikte"])
+
+    def _auswerten(self, plan: Netzplan, now: float) -> dict:
+        o = self.opts
+        geraete = [analyse.geraete_status(d, now, o["offline_nach_min"] * 60, o["verschwunden_nach_tage"] * 86400)
+                   for d in self.store.devices()]
+        konflikte = analyse.konflikte(geraete, plan, self.arp_doppelt)
+        raster = analyse.ip_raster(geraete, self.store.ip_history(), plan, konflikte)
+        return {
+            "geraete": geraete,
+            "konflikte": konflikte,
+            "raster": raster,
+            "statistik": analyse.statistik(geraete, raster, konflikte),
+            "naechste_freie": {z: analyse.naechste_freie(raster, z) for z in ("statisch", "reserviert")},
+        }
+
+    def _melden(self, neu: list[dict]) -> None:
+        stufen = {"hoch": ["hoch"], "mittel": ["hoch", "mittel"]}.get(self.opts["benachrichtigung_ab"], ["hoch"])
+        for k in neu:
+            log.warning("Neuer Konflikt: %s", k["text"])
+            if k["severity"] in stufen:
+                ha.benachrichtigen(self.opts["benachrichtigung"], "Netzwerk: IP-Konflikt", k["text"])
+
+    def schleife(self) -> None:
+        while True:
+            try:
+                self.durchlauf()
+            except Exception:
+                log.exception("Durchlauf fehlgeschlagen")
+            time.sleep(max(30, int(self.opts["scan_intervall_sek"])))
+
+    def ansicht_neu(self) -> None:
+        """Nach einer Änderung (Name, ignorieren) ohne neuen Scan neu auswerten."""
+        if self.plan:
+            ansicht = self._auswerten(self.plan, time.time())
+            with self._lock:
+                self.ansicht = ansicht
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "version": VERSION,
+                "letzter_scan": self.letzter_scan,
+                "fehler": self.fehler,
+                "hinweise": self.hinweise,
+                "plan": self.plan.als_dict() if self.plan else None,
+                "events": self.store.events(150),
+                **self.ansicht,
+            }
+
+
+def app_bauen(waechter: Waechter) -> Flask:
+    app = Flask(__name__)
+    statisch = Path(__file__).parent / "templates"
+
+    @app.before_request
+    def nur_ingress():
+        if os.environ.get("ALLOW_ALL") != "1" and request.remote_addr not in INGRESS_IPS:
+            abort(403)
+
+    @app.get("/")
+    def index():
+        return send_from_directory(statisch, "index.html")
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return "", 204
+
+    @app.get("/api/uebersicht")
+    def uebersicht():
+        return jsonify(waechter.snapshot())
+
+    @app.post("/api/geraet/<mac>")
+    def geraet(mac: str):
+        daten = request.get_json(silent=True) or {}
+        ok = waechter.store.set_device(mac.lower(), daten.get("custom_name"), daten.get("ignored"))
+        if not ok:
+            abort(404)
+        waechter.ansicht_neu()
+        return jsonify({"ok": True})
+
+    @app.post("/api/scan")
+    def scan_jetzt():
+        threading.Thread(target=waechter.durchlauf, daemon=True).start()
+        return jsonify({"ok": True})
+
+    return app
+
+
+def main() -> None:
+    opts = optionen()
+    log.info("Netzwerk-Übersicht %s startet", VERSION)
+    store = Store(DB_PATH)
+    waechter = Waechter(opts, store)
+    threading.Thread(target=waechter.schleife, daemon=True).start()
+    from waitress import serve
+    serve(app_bauen(waechter), host="0.0.0.0", port=PORT, threads=4)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,58 @@
+name: "Netzwerk-Übersicht"
+description: "Welche IPs sind belegt, frei oder nie benutzt? Schlafende und wiederkehrende Geräte, WLAN/LAN, feste IPs und IP-Konflikte – mit FRITZ!Box-Anbindung."
+version: "0.1.0"
+slug: "netzwerk_uebersicht"
+init: false
+url: "https://github.com/Mod1819/netzwerk-uebersicht-addon"
+
+arch:
+  - aarch64
+  - amd64
+  - armhf
+  - armv7
+
+startup: application
+boot: auto
+
+# Für den ARP-Scan muss das Add-on direkt im Heimnetz hängen.
+host_network: true
+privileged:
+  - NET_ADMIN
+  - NET_RAW
+
+ingress: true
+ingress_port: 8471
+panel_icon: mdi:ip-network
+panel_title: "Netzwerk"
+
+homeassistant_api: true
+
+options:
+  fritz_host: ""
+  fritz_user: ""
+  fritz_password: ""
+  scan_intervall_sek: 120
+  statischer_bereich: "192.168.0.2-192.168.0.49"
+  reservierter_bereich: "192.168.0.50-192.168.0.149"
+  dhcp_bereich: ""
+  offline_nach_min: 10
+  verschwunden_nach_tage: 30
+  benachrichtigung: ""
+  benachrichtigung_ab: "hoch"
+  interface: ""
+  netz: ""
+
+schema:
+  fritz_host: "str?"
+  fritz_user: "str?"
+  fritz_password: "password?"
+  scan_intervall_sek: "int(30,3600)"
+  statischer_bereich: "str?"
+  reservierter_bereich: "str?"
+  dhcp_bereich: "str?"
+  offline_nach_min: "int(2,1440)"
+  verschwunden_nach_tage: "int(1,365)"
+  benachrichtigung: "str?"
+  benachrichtigung_ab: "list(hoch|mittel)"
+  interface: "str?"
+  netz: "str?"
