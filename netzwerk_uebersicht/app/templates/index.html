@@ -39,8 +39,33 @@ nav button { border: none; border-bottom: 2px solid transparent; border-radius: 
 nav button.aktiv { border-bottom-color: var(--schlafend); font-weight: 600; }
 .legende { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; font-size: 12px; color: var(--muted); }
 .legende i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; border: 1px solid var(--line); }
-.raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; }
-.kachel { position: relative; height: 40px; border-radius: 6px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; border-bottom-width: 3px; }
+.raster { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px; }
+.kachel { position: relative; height: 50px; border-radius: 6px; border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer; border-bottom-width: 3px; padding: 0 4px; }
+.kachel .nr { font-weight: 600; }
+.kachel .nm { font-size: 10px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .9; }
+#tip { position: fixed; z-index: 10; pointer-events: none; background: var(--text); color: var(--bg); border-radius: 8px; padding: 8px 10px; font-size: 12px; max-width: 280px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+.ansicht-wahl { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.ansicht-wahl button { border: none; border-radius: 0; }
+.ansicht-wahl button.aktiv { background: var(--schlafend); color: #fff; }
+details.erklaerung { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+details.erklaerung summary { cursor: pointer; font-weight: 600; }
+details.erklaerung li { margin: 4px 0; }
+details.zone { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
+details.zone > summary { cursor: pointer; padding: 10px 14px; font-weight: 600; }
+details.zone > summary span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 6px; }
+details.zone table { border: none; border-top: 1px solid var(--line); border-radius: 0; }
+tr.klick { cursor: pointer; } tr.klick:hover td { background: var(--frei); }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); width: min(640px, 94vw); max-height: 88vh; padding: 0; }
+dialog::backdrop { background: rgba(0,0,0,.4); }
+dialog .kopf { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); }
+dialog .kopf h3 { margin: 0; font-size: 16px; flex: 1; }
+dialog .inhalt { padding: 12px 16px 18px; }
+dialog ul.diag { padding-left: 18px; } dialog ul.diag li { margin: 4px 0; }
+.zeitleiste { position: relative; height: 18px; background: var(--frei); border-radius: 4px; overflow: hidden; margin: 6px 0 2px; }
+.zeitleiste i { position: absolute; top: 0; bottom: 0; background: var(--online); min-width: 2px; }
+.zeitachse { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.kv { display: grid; grid-template-columns: 140px 1fr; gap: 4px 10px; font-size: 13px; }
+.kv span:nth-child(odd) { color: var(--muted); }
 .kachel.online { background: var(--online); color: #fff; border-color: transparent; }
 .kachel.schlafend { background: var(--schlafend); color: #fff; border-color: transparent; }
 .kachel.offline { background: var(--offline); color: #fff; border-color: transparent; }
@@ -97,6 +122,8 @@ a.link { color: var(--schlafend); cursor: pointer; text-decoration: underline; }
   <section id="tab-warnungen" hidden></section>
   <section id="tab-plan" hidden></section>
 </main>
+<div id="tip" hidden></div>
+<dialog id="geraet-dialog"></dialog>
 <script>
 const $ = (s) => document.querySelector(s);
 let daten = null, gewaehlt = null, sortierung = { feld: "ip", auf: true };
@@ -153,23 +180,92 @@ function zeichnen() {
   zeichneRaster(); zeichneGeraete(); zeichneWarnungen(); zeichnePlan();
 }
 
+let rasterAnsicht = "kacheln";
+try { rasterAnsicht = localStorage.getItem("rasterAnsicht") || "kacheln"; } catch (e) {}
+
+function bereichText(liste) {
+  return liste && liste.length ? liste.map(([a, z]) => a === z ? a : `${a} – ${z.split(".").pop()}`).join(", ") : "nicht festgelegt";
+}
+
+function erklaerung() {
+  const p = daten.plan || { statisch: [], reserviert: [], dhcp_pool: [] };
+  return `<details class="erklaerung"><summary>Was bedeuten die Bereiche?</summary><ul>
+    <li><b style="color:var(--z-dhcp)">DHCP-Pool</b> (${bereichText(p.dhcp_pool)}): Aus diesem Bereich verteilt die FRITZ!Box automatisch IPs an Handys, Laptops und Gäste. Wird von der FRITZ!Box gelesen.</li>
+    <li><b style="color:var(--z-statisch)">Bereich feste IPs</b> (${bereichText(p.statisch)}): Für Geräte, bei denen die IP <i>am Gerät selbst</i> eingestellt ist, z. B. Proxmox, Server, NAS. Muss außerhalb des DHCP-Pools liegen, sonst kann die FRITZ!Box die IP doppelt vergeben.</li>
+    <li><b style="color:var(--z-reserviert)">Bereich Reservierungen</b> (${bereichText(p.reserviert)}): Für Smart-Home-Geräte wie Sensoren und Kameras. Die IP stellst du <i>in der FRITZ!Box</i> beim Gerät mit „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ ein. Dann hält die FRITZ!Box sie frei, auch wenn das Gerät schläft.</li>
+    <li>Die Bereiche für feste IPs und Reservierungen sind <i>dein Plan</i>. Du stellst sie in der Konfiguration des Add-ons ein, die FRITZ!Box kennt sie nicht. Überschneiden sie sich mit dem DHCP-Pool, steht oben eine Warnung: Dann muss der DHCP-Pool in der FRITZ!Box kleiner werden.</li>
+    <li>Die Farbe der Kachel zeigt den Zustand, der farbige Strich unten den Bereich. <b>F</b> heißt: Das Gerät hat eine feste IP.</li>
+  </ul></details>`;
+}
+
+function tipText(k) {
+  const g = geraetNach()[k.geraete[0]];
+  let t = `<b>${k.ip}</b> · ${STATUS_TEXT[k.status]}`;
+  if (k.zone) t += `<br>${ZONE_TEXT[k.zone]}`;
+  if (g) t += `<br><b>${esc(g.anzeigename)}</b><br>${[g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "", QUELLE_TEXT[g.address_source] || ""].filter(Boolean).join(" · ")}<br>zuletzt gesehen ${vorZeit(g.last_seen)}`;
+  if (k.geraete.length > 1) t += `<br>+ ${k.geraete.length - 1} weitere Geräte mit dieser IP`;
+  return t;
+}
+
 function zeichneRaster() {
   const d = daten, gm = geraetNach();
-  const leg = [["online", "online"], ["schlafend", "schlafend"], ["offline", "offline, IP belegt"], ["konflikt", "Konflikt"],
-    ["frei", "frei (schon benutzt)"], ["nie", "nie benutzt"]]
-    .map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join("") +
-    `<span><i style="border-bottom:3px solid var(--z-statisch)"></i>Bereich feste IPs</span>` +
-    `<span><i style="border-bottom:3px solid var(--z-reserviert)"></i>Bereich Reservierungen</span>` +
-    `<span><i style="border-bottom:3px solid var(--z-dhcp)"></i>DHCP-Pool</span><span><b>F</b> = feste IP</span>`;
-  const kacheln = (d.raster || []).map((k) => {
-    const g = gm[k.geraete[0]];
-    const titel = `${k.ip} · ${STATUS_TEXT[k.status]}${g ? " · " + g.anzeigename : ""}`;
-    return `<div class="kachel ${k.status} ${k.zone ? "z-" + k.zone : ""} ${gewaehlt === k.ip ? "gewaehlt" : ""}" data-ip="${k.ip}" title="${esc(titel)}">` +
-      `${k.ip.split(".").pop()}${k.quelle === "static" ? '<span class="fest">F</span>' : ""}</div>`;
+  const wahl = `<div class="ansicht-wahl"><button data-ans="kacheln" class="${rasterAnsicht === "kacheln" ? "aktiv" : ""}">Kacheln</button><button data-ans="liste" class="${rasterAnsicht === "liste" ? "aktiv" : ""}">Liste nach Bereichen</button></div>`;
+  let inhalt;
+  if (rasterAnsicht === "liste") {
+    inhalt = zeichneBereichsListe();
+  } else {
+    const leg = [["online", "online"], ["schlafend", "schlafend"], ["offline", "offline, IP belegt"], ["konflikt", "Konflikt"],
+      ["frei", "frei (schon benutzt)"], ["nie", "nie benutzt"]]
+      .map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join("") +
+      `<span><i style="border-bottom:3px solid var(--z-statisch)"></i>Bereich feste IPs</span>` +
+      `<span><i style="border-bottom:3px solid var(--z-reserviert)"></i>Bereich Reservierungen</span>` +
+      `<span><i style="border-bottom:3px solid var(--z-dhcp)"></i>DHCP-Pool</span><span><b>F</b> = feste IP</span>`;
+    const kacheln = (d.raster || []).map((k) => {
+      const g = gm[k.geraete[0]];
+      return `<div class="kachel ${k.status} ${k.zone ? "z-" + k.zone : ""} ${gewaehlt === k.ip ? "gewaehlt" : ""}" data-ip="${k.ip}">` +
+        `<span class="nr">.${k.ip.split(".").pop()}</span>${g ? `<span class="nm">${esc(g.anzeigename)}</span>` : ""}` +
+        `${k.quelle === "static" ? '<span class="fest">F</span>' : ""}</div>`;
+    }).join("");
+    inhalt = `<div class="legende">${leg}</div><div class="raster">${kacheln}</div><div id="detail"></div>`;
+  }
+  $("#tab-raster").innerHTML = wahl + erklaerung() + inhalt;
+  $("#tab-raster").querySelectorAll("[data-ans]").forEach((b) => b.onclick = () => {
+    rasterAnsicht = b.dataset.ans; try { localStorage.setItem("rasterAnsicht", rasterAnsicht); } catch (e) {}
+    zeichneRaster();
+  });
+  $("#tab-raster").querySelectorAll(".kachel").forEach((el) => {
+    const k = d.raster.find((x) => x.ip === el.dataset.ip);
+    el.onclick = () => { gewaehlt = el.dataset.ip; zeichneRaster(); if (k.geraete.length === 1) zeigeGeraet(k.geraete[0]); };
+    el.onmouseenter = (e) => { const t = $("#tip"); t.innerHTML = tipText(k); t.hidden = false; tipPos(e); };
+    el.onmousemove = tipPos;
+    el.onmouseleave = () => { $("#tip").hidden = true; };
+  });
+  $("#tab-raster").querySelectorAll("tr[data-mac]").forEach((tr) => tr.onclick = () => zeigeGeraet(tr.dataset.mac));
+  if (gewaehlt && rasterAnsicht === "kacheln") zeichneDetail(gewaehlt);
+}
+
+function tipPos(e) {
+  const t = $("#tip"), x = Math.min(e.clientX + 14, window.innerWidth - t.offsetWidth - 8);
+  const y = e.clientY + 16 + t.offsetHeight > window.innerHeight ? e.clientY - t.offsetHeight - 10 : e.clientY + 16;
+  t.style.left = x + "px"; t.style.top = y + "px";
+}
+
+function zeichneBereichsListe() {
+  const gm = geraetNach();
+  const gruppen = [["statisch", "Bereich feste IPs"], ["reserviert", "Bereich Reservierungen"], ["dhcp", "DHCP-Pool"], ["", "Außerhalb des Plans"], ["router", "Router"]];
+  return gruppen.map(([zone, titel]) => {
+    const kacheln = (daten.raster || []).filter((k) => k.zone === zone);
+    if (!kacheln.length) return "";
+    const belegt = kacheln.filter((k) => k.geraete.length);
+    const frei = kacheln.filter((k) => k.status === "nie_benutzt" || k.status === "frei_benutzt").length;
+    const zeilen = belegt.flatMap((k) => k.geraete.map((m) => gm[m]).filter(Boolean).map((g) =>
+      `<tr class="klick" data-mac="${g.mac}"><td class="mono">${k.ip}</td><td><b>${esc(g.anzeigename)}</b>${g.wiederkehrend ? '<span class="tag">wiederkehrend</span>' : ""}</td>
+       <td><span class="pill ${k.status === "konflikt" ? "hoch" : g.status}">${k.status === "konflikt" ? "Konflikt" : g.status}</span></td>
+       <td>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "–"}</td><td>${QUELLE_TEXT[g.address_source] || "–"}</td><td>${vorZeit(g.last_seen)}</td></tr>`)).join("");
+    return `<details class="zone" ${zone !== "" || belegt.length ? "open" : ""}><summary>${titel}<span>${belegt.length} belegt · ${frei} frei</span></summary>
+      ${zeilen ? `<div class="tabelle-wrap"><table><thead><tr><th>IP</th><th>Gerät</th><th>Status</th><th>Verbindung</th><th>Vergabe</th><th>Zuletzt gesehen</th></tr></thead><tbody>${zeilen}</tbody></table></div>` : '<div class="leer" style="padding:0 14px 12px">Keine Geräte in diesem Bereich.</div>'}
+    </details>`;
   }).join("");
-  $("#tab-raster").innerHTML = `<div class="legende">${leg}</div><div class="raster">${kacheln}</div><div id="detail"></div>`;
-  $("#tab-raster").querySelectorAll(".kachel").forEach((el) => el.onclick = () => { gewaehlt = el.dataset.ip; zeichneRaster(); });
-  if (gewaehlt) zeichneDetail(gewaehlt);
 }
 
 function zeichneDetail(ip) {
@@ -180,14 +276,48 @@ function zeichneDetail(ip) {
   $("#detail").innerHTML = `<div class="detail"><h3 class="mono">${ip}</h3>
     <div>${STATUS_TEXT[k.status]}${k.zone ? ` · ${ZONE_TEXT[k.zone]}` : ""}</div>
     ${konf.map((x) => `<p><span class="pill ${x.severity}">${x.severity}</span> ${esc(x.text)}</p>`).join("")}
-    ${geraete.length ? geraete.map((g) => `<p><b>${esc(g.anzeigename)}</b> <span class="pill ${g.status}">${g.status}</span>
-      ${g.wiederkehrend ? `<span class="tag">wiederkehrend, ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}<br>
-      <span class="mono">${g.mac}</span> · ${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "Verbindung unbekannt"}
-      · ${QUELLE_TEXT[g.address_source] || "Vergabe unbekannt"} · zuletzt gesehen ${vorZeit(g.last_seen)}
-      ${g.vendor ? `· ${esc(g.vendor)}` : ""}</p>`).join("")
+    ${geraete.length ? geraete.map((g) => `<p><a class="link" data-mac="${g.mac}"><b>${esc(g.anzeigename)}</b></a> <span class="pill ${g.status}">${g.status}</span>
+      · zuletzt gesehen ${vorZeit(g.last_seen)}</p>`).join("")
       : `<p>Diese IP ist frei. ${k.status === "nie_benutzt" ? "Sie wurde noch nie benutzt." : "Sie wurde früher schon benutzt."}
          ${k.zone === "dhcp" ? "Sie liegt im DHCP-Pool, also nicht fest vergeben." : "Du kannst sie fest vergeben."}</p>`}
   </div>`;
+  $("#detail").querySelectorAll("[data-mac]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.mac));
+}
+
+async function zeigeGeraet(mac) {
+  const dlg = $("#geraet-dialog");
+  dlg.innerHTML = `<div class="kopf"><h3>lädt…</h3><button onclick="this.closest('dialog').close()">Schließen</button></div>`;
+  if (!dlg.open) dlg.showModal();
+  let info;
+  try { info = await (await fetch(`api/geraet/${encodeURIComponent(mac)}`)).json(); } catch (e) { return; }
+  const g = info.geraet, jetzt = info.jetzt, von = jetzt - 7 * 86400;
+  const balken = info.sessions.map((s) => {
+    const a = Math.max(s.start, von), l = ((a - von) / (7 * 86400)) * 100, w = ((s.ende - a) / (7 * 86400)) * 100;
+    return `<i style="left:${l}%;width:${Math.max(w, 0.15)}%" title="${new Date(s.start * 1000).toLocaleString("de-DE")} – ${new Date(s.ende * 1000).toLocaleString("de-DE")}"></i>`;
+  }).join("");
+  const tage = [...Array(8)].map((_, i) => new Date((von + i * 86400) * 1000).toLocaleDateString("de-DE", { weekday: "short" }));
+  dlg.innerHTML = `<div class="kopf"><h3>${esc(g.anzeigename)}</h3><span class="pill ${g.status}">${g.status}</span>
+      <button onclick="this.closest('dialog').close()">Schließen</button></div>
+    <div class="inhalt">
+      <ul class="diag">${info.diagnose.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+      <h4>Erreichbarkeit der letzten 7 Tage</h4>
+      <div class="zeitleiste">${balken}</div><div class="zeitachse">${tage.map((t) => `<span>${t}</span>`).join("")}</div>
+      <p class="meta">Grün = online. Lücken = nicht erreichbar oder das Add-on lief nicht. Aufgezeichnet wird erst seit der Installation.</p>
+      <h4>Daten</h4><div class="kv">
+        <span>IP</span><span class="mono">${esc(g.last_ip) || "–"}</span>
+        <span>MAC</span><span class="mono">${g.mac}${g.zufalls_mac ? " (private MAC)" : ""}</span>
+        <span>Verbindung</span><span>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "unbekannt"}</span>
+        <span>Vergabe</span><span>${QUELLE_TEXT[g.address_source] || "unbekannt"}</span>
+        <span>Hersteller</span><span>${esc(g.vendor) || "–"}</span>
+        <span>Name in der FRITZ!Box</span><span>${esc(g.name) || "–"}</span>
+        <span>Zuerst gesehen</span><span>${g.first_seen ? new Date(g.first_seen * 1000).toLocaleString("de-DE") : "–"}</span>
+        <span>Zuletzt gesehen</span><span>${g.last_seen ? new Date(g.last_seen * 1000).toLocaleString("de-DE") : "nie"}</span>
+        <span>Frühere IPs</span><span class="mono">${info.ips.map((h) => h.ip).join(", ") || "–"}</span>
+      </div>
+      <h4>Ereignisse</h4>
+      ${info.events.length ? info.events.slice(0, 20).map((e) => `<div class="event ${e.active ? "" : "erledigt"}"><span class="pill ${e.severity}">${e.severity}</span>
+        <span class="zeit">${new Date(e.ts * 1000).toLocaleString("de-DE")}</span><div>${esc(e.text)}</div></div>`).join("") : '<div class="leer">Keine Ereignisse.</div>'}
+    </div>`;
 }
 
 function zeichneGeraete() {
@@ -211,7 +341,7 @@ function zeichneGeraete() {
       <span class="meta">${liste.length} Geräte</span></div>
     <div class="tabelle-wrap"><table><thead><tr>${kopf.map(([k, n]) => `<th data-feld="${k}">${n}${sortierung.feld === k ? (sortierung.auf ? " ▲" : " ▼") : ""}</th>`).join("")}<th></th></tr></thead>
     <tbody>${liste.map((g) => `<tr${g.ignored ? ' style="opacity:.5"' : ""}>
-      <td><b>${esc(g.anzeigename)}</b>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}</td>
+      <td><a class="link" data-detail="${g.mac}"><b>${esc(g.anzeigename)}</b></a>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}</td>
       <td class="mono">${esc(g.last_ip) || "–"}</td>
       <td><span class="pill ${g.status}">${g.status}</span></td>
       <td>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "–"}</td>
@@ -227,6 +357,7 @@ function zeichneGeraete() {
   $("#tab-geraete").querySelectorAll("th[data-feld]").forEach((th) => th.onclick = () => {
     sortierung = { feld: th.dataset.feld, auf: sortierung.feld === th.dataset.feld ? !sortierung.auf : true }; zeichneGeraete();
   });
+  $("#tab-geraete").querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
   $("#tab-geraete").querySelectorAll("[data-name]").forEach((a) => a.onclick = async () => {
     const g = geraetNach()[a.dataset.name];
     const name = prompt(`Eigener Name für ${g.anzeigename} (leer = automatisch):`, g.custom_name || "");

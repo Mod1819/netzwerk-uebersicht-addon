@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS events (
     resolved_ts REAL
 );
 CREATE INDEX IF NOT EXISTS idx_events_key ON events(key, active);
+CREATE TABLE IF NOT EXISTS sessions (
+    mac   TEXT,
+    start REAL,
+    ende  REAL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_mac ON sessions(mac, ende);
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -64,6 +70,7 @@ class Beobachtung:
     interface: str = ""        # 'wlan', 'lan' oder ''
     address_source: str = ""   # 'dhcp', 'static' oder ''
     in_fritz: bool = False
+    fritz_online: bool = False  # meldet die FRITZ!Box das Gerät als verbunden?
     quellen: set = field(default_factory=set)
 
 
@@ -73,6 +80,11 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        # Spalten, die nach 0.1.0 dazugekommen sind
+        vorhanden = {r["name"] for r in self.db.execute("PRAGMA table_info(devices)")}
+        for spalte, typ in (("fritz_active", "INTEGER DEFAULT 0"), ("arp_last", "REAL")):
+            if spalte not in vorhanden:
+                self.db.execute(f"ALTER TABLE devices ADD COLUMN {spalte} {typ}")
         self.db.commit()
 
     # ------------------------------------------------------------------ Geräte
@@ -95,6 +107,17 @@ class Store:
                 self.db.execute("UPDATE devices SET ignored=? WHERE mac=?", (1 if ignored else 0, mac))
             self.db.commit()
             return True
+
+    def sessions(self, mac: str, seit: float) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT start, ende FROM sessions WHERE mac=? AND ende >= ? ORDER BY start", (mac, seit))]
+
+    def events_fuer(self, mac: str, limit: int = 50) -> list[dict]:
+        with self._lock:
+            return [dict(r) for r in self.db.execute(
+                "SELECT * FROM events WHERE mac=? OR other_mac LIKE ? ORDER BY ts DESC LIMIT ?",
+                (mac, f"%{mac}%", limit))]
 
     def ip_history(self) -> list[dict]:
         with self._lock:
@@ -128,6 +151,9 @@ class Store:
                         upd[feld] = wert
                 if b.in_fritz:
                     upd["in_fritz"] = 1
+                    upd["fritz_active"] = 1 if b.fritz_online else 0
+                if "arp" in b.quellen:
+                    upd["arp_last"] = now
 
                 if b.ip and b.ip != alt["last_ip"]:
                     if alt["last_ip"] and b.online:
@@ -144,6 +170,12 @@ class Store:
                     # War das Add-on selbst aus, ist letzter_scan == vorher und es zählt nicht.
                     pause = (vorher is not None and now - vorher > offline_nach_s
                              and letzter_scan is not None and letzter_scan > vorher)
+                    offen = self.db.execute(
+                        "SELECT rowid FROM sessions WHERE mac=? ORDER BY ende DESC LIMIT 1", (mac,)).fetchone()
+                    if vorher is None or pause or offen is None or now - vorher > offline_nach_s:
+                        self.db.execute("INSERT INTO sessions (mac, start, ende) VALUES (?,?,?)", (mac, now, now))
+                    else:
+                        self.db.execute("UPDATE sessions SET ende=? WHERE rowid=?", (now, offen["rowid"]))
                     if vorher is None or pause:
                         upd["sessions"] = (alt["sessions"] or 0) + 1
                         if pause:
@@ -213,6 +245,7 @@ class Store:
     def cleanup(self, now: float, tage: int = 90) -> None:
         with self._lock:
             self.db.execute("DELETE FROM events WHERE active=0 AND ts < ?", (now - tage * 86400,))
+            self.db.execute("DELETE FROM sessions WHERE ende < ?", (now - tage * 86400,))
             self.db.commit()
 
 

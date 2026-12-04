@@ -121,6 +121,7 @@ def fritz_normalisieren(hosts: list[dict]) -> list[Beobachtung]:
             interface=_interface_typ(h.get("interface_type", "")),
             address_source=_quelle(h.get("address_source", "")),
             in_fritz=True,
+            fritz_online=bool(h.get("status")),
             quellen={"fritz"},
         ))
     return result

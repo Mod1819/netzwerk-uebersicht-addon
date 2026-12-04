@@ -180,3 +180,54 @@ def test_raster_frei_nie_benutzt_und_naechste_freie():
     assert analyse.naechste_freie(raster, "reserviert") == "192.168.0.50"
     stat = analyse.statistik(geraete, raster, konf)
     assert stat["online"] == 2 and stat["ips_frei"] == 252
+
+
+# ------------------------------------------------------- Sitzungen / Diagnose
+def test_sitzungen_und_diagnose_offline():
+    s = Store(":memory:")
+    kam = "aa:00:00:00:00:70"
+    b = lambda online, fa: Beobachtung(mac=kam, ip="192.168.0.70", online=online, name="Gartenkamera",  # noqa: E731
+                                       interface="wlan", in_fritz=True, fritz_online=fa, quellen={"fritz"})
+    t = 100_000.0
+    for i in range(5):            # online, 30 Min. weg, wieder online ...
+        s.apply([b(True, True)], t, OFF); t += 120
+        s.apply([b(True, True)], t, OFF); t += 1800
+        s.apply([b(False, False)], t, OFF); t += 120
+    sess = s.sessions(kam, 0)
+    assert len(sess) == 5 and sess[0]["ende"] - sess[0]["start"] == 120
+    jetzt = t + 3600
+    geraete = [analyse.geraete_status(d, jetzt, OFF, WEG) for d in s.devices()]
+    g = geraete[0]
+    assert g["fritz_active"] == 0
+    texte = analyse.diagnose(g, geraete, sess, s.events_fuer(kam), jetzt, True)
+    alles = " ".join(texte)
+    assert "nicht mehr erreichbar" in alles
+    assert "Auch die FRITZ!Box sieht es nicht mehr" in alles
+    assert "schwachen Empfang" in alles
+
+
+def test_diagnose_ip_inzwischen_vergeben():
+    s = Store(":memory:")
+    s.apply([Beobachtung(mac="aa:00:00:00:00:80", ip="192.168.0.80", online=True, name="Kamera")], 1000, OFF)
+    s.apply([], 2000, OFF)
+    s.apply([Beobachtung(mac="aa:00:00:00:00:81", ip="192.168.0.80", online=True, name="Tablet")], 5000, OFF)
+    geraete = [analyse.geraete_status(d, 5000, OFF, WEG) for d in s.devices()]
+    kam = next(g for g in geraete if g["mac"] == "aa:00:00:00:00:80")
+    texte = analyse.diagnose(kam, geraete, s.sessions(kam["mac"], 0), [], 5000, False)
+    assert any("benutzt inzwischen Tablet" in t for t in texte)
+
+
+def test_migration_alter_datenbank(tmp_path):
+    import sqlite3
+    pfad = str(tmp_path / "alt.db")
+    db = sqlite3.connect(pfad)
+    db.execute("CREATE TABLE devices (mac TEXT PRIMARY KEY, name TEXT DEFAULT '', custom_name TEXT DEFAULT '', "
+               "vendor TEXT DEFAULT '', first_seen REAL, last_seen REAL, last_ip TEXT DEFAULT '', interface TEXT DEFAULT '', "
+               "address_source TEXT DEFAULT '', sessions INTEGER DEFAULT 0, gap_sum REAL DEFAULT 0, gap_count INTEGER DEFAULT 0, "
+               "in_fritz INTEGER DEFAULT 0, ignored INTEGER DEFAULT 0)")
+    db.execute("INSERT INTO devices (mac, last_seen) VALUES ('aa:00:00:00:00:90', 10)")
+    db.commit(); db.close()
+    s = Store(pfad)
+    assert "fritz_active" in s.device("aa:00:00:00:00:90")
+    s.apply([Beobachtung(mac="aa:00:00:00:00:90", ip="192.168.0.90", online=True)], 20, OFF)
+    assert len(s.sessions("aa:00:00:00:00:90", 0)) == 1

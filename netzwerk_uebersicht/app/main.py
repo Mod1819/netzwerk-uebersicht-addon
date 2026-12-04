@@ -19,7 +19,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -62,6 +62,7 @@ class Waechter:
         self.opts = opts
         self.store = store
         self.fritz = None  # wird beim ersten Durchlauf angelegt, wenn der Router bekannt ist
+        self.fritz_ok = False  # hat die FRITZ!Box im letzten Durchlauf geantwortet?
         self.plan: Netzplan | None = None
         self.letzter_scan: float | None = None
         self.fehler: list[str] = []
@@ -99,8 +100,8 @@ class Waechter:
             if bereich:
                 plan.dhcp_pool = parse_bereich(f"{bereich[0]}-{bereich[1]}")
         if not plan.dhcp_pool:
-            self.hinweise.append("DHCP-Bereich unbekannt. In der Konfiguration 'dhcp_bereich' eintragen "
-                                 "oder FRITZ!Box-Zugang hinterlegen.")
+            self.hinweise.append("DHCP-Bereich unbekannt. Er wird automatisch aus der FRITZ!Box gelesen, sobald der "
+                                 "FRITZ!Box-Zugang hinterlegt ist. Alternativ in der Konfiguration 'dhcp_bereich' eintragen.")
         return plan, iface
 
     # ------------------------------------------------------------ Durchlauf
@@ -137,11 +138,15 @@ class Waechter:
         if self.fritz:
             try:
                 fritz = self.fritz.hosts()
+                self.fritz_ok = True
             except Exception as e:
+                self.fritz_ok = False
                 fehler.append(f"FRITZ!Box: {e}")
                 log.warning("FRITZ!Box: %s", e)
         else:
-            self.hinweise.append("Kein FRITZ!Box-Zugang hinterlegt: WLAN/LAN und DHCP/statisch sind dann unbekannt.")
+            self.hinweise.append("Kein FRITZ!Box-Zugang hinterlegt, deshalb sind WLAN/LAN, DHCP/fest und der DHCP-Bereich "
+                                 "unbekannt. Eintragen unter Einstellungen → Add-ons → Netzwerk-Übersicht → Konfiguration "
+                                 "(fritz_user und fritz_password), danach das Add-on neu starten.")
 
         if not arp and not fritz:
             self.fehler = fehler or ["Keine Daten: weder ARP-Scan noch FRITZ!Box lieferten etwas."]
@@ -237,6 +242,26 @@ def app_bauen(waechter: Waechter) -> Flask:
     @app.get("/api/uebersicht")
     def uebersicht():
         return jsonify(waechter.snapshot())
+
+    @app.get("/api/geraet/<mac>")
+    def geraet_details(mac: str):
+        mac = mac.lower()
+        snap = waechter.ansicht
+        geraete = snap.get("geraete", [])
+        g = next((x for x in geraete if x["mac"] == mac), None)
+        if g is None:
+            abort(404)
+        now = time.time()
+        sessions = waechter.store.sessions(mac, now - 7 * 86400)
+        events = waechter.store.events_fuer(mac)
+        return jsonify({
+            "geraet": g,
+            "sessions": sessions,
+            "events": events,
+            "ips": [h for h in waechter.store.ip_history() if h["mac"] == mac],
+            "diagnose": analyse.diagnose(g, geraete, sessions, events, now, waechter.fritz_ok),
+            "jetzt": now,
+        })
 
     @app.post("/api/geraet/<mac>")
     def geraet(mac: str):

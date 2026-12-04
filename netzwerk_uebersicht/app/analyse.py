@@ -149,3 +149,56 @@ def statistik(geraete: list[dict], raster: list[dict], aktive_konflikte: list[di
         "ips_nie_benutzt": zaehl("status", "nie_benutzt", raster),
         "konflikte": sum(1 for k in aktive_konflikte if k["severity"] in ("hoch", "mittel")),
     }
+
+
+def _dauer(s: float) -> str:
+    if s < 3600:
+        return f"{max(1, round(s / 60))} Min."
+    if s < 2 * 86400:
+        return f"{round(s / 3600)} Std."
+    return f"{round(s / 86400)} Tagen"
+
+
+def diagnose(g: dict, geraete: list[dict], sessions: list[dict], events: list[dict], now: float,
+             fritz_verbunden: bool) -> list[str]:
+    """Erklärt in Klartext, was mit einem Gerät los ist, z. B. warum es offline ist."""
+    hinweise: list[str] = []
+    name = g["anzeigename"]
+    last = g.get("last_seen")
+    tag = [s for s in sessions if s["ende"] >= now - 86400]
+
+    if g["status"] == "online":
+        start = sessions[-1]["start"] if sessions else last
+        if start:
+            hinweise.append(f"{name} ist online, ohne Unterbrechung seit {_dauer(now - start)}.")
+    elif last is None:
+        hinweise.append(f"{name} wurde vom Add-on noch nie online gesehen, die FRITZ!Box kennt es nur von früher.")
+    else:
+        hinweise.append(f"{name} ist seit {_dauer(now - last)} nicht mehr erreichbar.")
+        if g.get("in_fritz") and fritz_verbunden:
+            if g.get("fritz_active"):
+                hinweise.append("Die FRITZ!Box meldet es noch als verbunden, aber es antwortet nicht. "
+                                "Das Gerät hängt vermutlich oder ist im Stromsparmodus.")
+            else:
+                hinweise.append("Auch die FRITZ!Box sieht es nicht mehr: Es ist nicht verbunden. "
+                                "Typische Gründe: kein Strom, ausgeschaltet oder zu schwacher WLAN-Empfang.")
+        if g.get("wiederkehrend") and g.get("rhythmus_s"):
+            hinweise.append(f"Es meldet sich normalerweise etwa alle {_dauer(g['rhythmus_s'])}. "
+                            + ("Das ist also noch normal." if now - last < 1.5 * g["rhythmus_s"]
+                               else "Es ist schon länger weg als üblich."))
+        neu = next((x for x in geraete if x["mac"] != g["mac"] and x["status"] == "online"
+                    and x.get("last_ip") and x.get("last_ip") == g.get("last_ip")), None)
+        if neu:
+            hinweise.append(f"Seine letzte IP {g['last_ip']} benutzt inzwischen {neu['anzeigename']}.")
+
+    if len(tag) >= 4:
+        hinweise.append(f"In den letzten 24 Stunden war es {len(tag) - 1}-mal kurz weg. "
+                        + ("Bei WLAN spricht das für schwachen Empfang." if g.get("interface") == "wlan"
+                           else "Das spricht für eine wackelige Verbindung oder Neustarts."))
+    wechsel = [e for e in events if e["kind"] == "ip_wechsel" and e["mac"] == g["mac"] and e["ts"] >= now - 7 * 86400]
+    if wechsel:
+        hinweise.append(f"Es hat in den letzten 7 Tagen {len(wechsel)}-mal die IP gewechselt. "
+                        "Eine feste Zuweisung in der FRITZ!Box würde das verhindern.")
+    if any(e.get("active") and e["severity"] in ("hoch", "mittel") for e in events):
+        hinweise.append("Es ist an einem aktuellen IP-Konflikt beteiligt, siehe unten.")
+    return hinweise
