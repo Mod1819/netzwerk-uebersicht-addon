@@ -14,6 +14,7 @@ from pathlib import Path
 from flask import Flask, abort, jsonify, request, send_from_directory
 
 import analyse
+import alarm
 import aufraeumen
 import empfehlung
 import geraetecheck
@@ -22,7 +23,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -47,6 +48,7 @@ DEFAULTS = {
     "benachrichtigung_ab": "hoch",
     "shelly_passwort": "",
     "ausfall_melden": True,
+    "telegram_dienst": "",
 }
 PLAN_OVERRIDE = os.environ.get("PLAN_OVERRIDE", "/data/plan.json")
 
@@ -181,6 +183,7 @@ class Waechter:
         ansicht = self._auswerten(plan, now)
         neu = self.store.sync_events(ansicht["konflikte"] + ansicht["ausfaelle"], now)
         self._melden(neu)
+        self._telegram(ansicht, now)
         ha.sensoren_senden(ansicht["statistik"], ansicht["konflikte"], ansicht["naechste_freie"], ansicht["ausfaelle"])
         self.store.cleanup(now)
 
@@ -257,6 +260,26 @@ class Waechter:
             if k["severity"] in stufen:
                 ha.benachrichtigen(self.opts["benachrichtigung"], "Netzwerk: IP-Konflikt", k["text"])
 
+    def _telegram(self, ansicht: dict, now: float) -> None:
+        """Nur Schwerwiegendes: akute Konflikte, Ausfälle überwachter Geräte ab 30 Min., viele auf einmal."""
+        dienst = self.opts.get("telegram_dienst", "")
+        if not dienst or not self.arp_ok:
+            return
+        try:
+            gesendet = json.loads(self.store.meta_get("telegram_gesendet", "{}"))
+        except ValueError:
+            gesendet = {}
+        nachrichten, gesendet = alarm.planen(ansicht["ausfaelle"], ansicht["konflikte"], ansicht["geraete"],
+                                             gesendet, now)
+        for text in nachrichten[:10]:
+            if not ha.dienst_aufrufen(dienst, "Netzwerk: " + text):
+                log.warning("Telegram-Dienst %s hat nicht geklappt", dienst)
+        self.store.meta_set("telegram_gesendet", json.dumps(gesendet))
+
+    def test_nachricht(self) -> bool:
+        return ha.dienst_aufrufen(self.opts.get("telegram_dienst", ""),
+                                  "Netzwerk-Übersicht: Testnachricht. So sehen Meldungen über Ausfälle aus. 👍")
+
     def ausfuehren(self, schritt_id: str) -> dict:
         """Führt genau einen Schritt des Aufräum-Assistenten aus (nur nach Klick in der Oberfläche)."""
         if not self._aufraeumen.acquire(blocking=False):
@@ -331,6 +354,7 @@ class Waechter:
                 "hinweise": self.hinweise,
                 "plan": {**self.plan.als_dict(), "override": bool(self.opts.get("_override"))} if self.plan else None,
                 "aufraeum_log": self.aufraeum_log[:50],
+                "telegram": bool(self.opts.get("telegram_dienst")),
                 "events": self.store.events(150),
                 **self.ansicht,
             }
@@ -395,6 +419,13 @@ def app_bauen(waechter: Waechter) -> Flask:
         if not daten.get("bestaetigt") or not daten.get("id"):
             abort(400)
         return jsonify(waechter.ausfuehren(daten["id"]))
+
+    @app.post("/api/telegram_test")
+    def telegram_test():
+        if not waechter.opts.get("telegram_dienst"):
+            return jsonify({"ok": False, "text": "Kein telegram_dienst in der Konfiguration eingetragen."})
+        ok = waechter.test_nachricht()
+        return jsonify({"ok": ok, "text": "Testnachricht verschickt." if ok else "Der Dienst hat nicht geantwortet, siehe Add-on-Log."})
 
     @app.post("/api/scan")
     def scan_jetzt():

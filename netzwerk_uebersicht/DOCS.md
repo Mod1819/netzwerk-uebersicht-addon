@@ -61,6 +61,7 @@ Updates kommen wie gewohnt über den Add-on Store.
 | `verschwunden_nach_tage` | Ab wann ein Gerät als verschwunden gilt und seine IP als frei (Standard 30) |
 | `benachrichtigung` | Notify-Dienst, z. B. `notify.mobile_app_dein_handy`. Leer = keine Push |
 | `benachrichtigung_ab` | `hoch` = nur echte Konflikte, `mittel` = auch Risiken |
+| `telegram_dienst` | HA-Dienst für schwerwiegende Meldungen per Telegram, z. B. `rest_command.telegram_daniel` (bekommt `message`) oder `telegram_bot.send_message`. Leer = aus |
 | `ausfall_melden` | Push, wenn ein sonst immer erreichbares Gerät ausfällt (Standard an, braucht `benachrichtigung`) |
 | `interface` / `netz` | Nur bei Sonderfällen, sonst automatisch |
 

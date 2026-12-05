@@ -153,3 +153,26 @@ def test_tagesrhythmus_wird_gelernt():
         sess = s.alle_sessions(0)
         aus = empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF, sess)
         assert len(aus) == erwartet, now
+
+
+def test_telegram_planen():
+    import alarm
+    g = lambda mac, st="offline": {"mac": mac, "status": st, "anzeigename": mac, "last_ip": "192.168.0.9"}  # noqa: E731
+    a = lambda mac, seit: {"key": f"ausfall:{mac}", "name": mac, "seit": seit, "text": "weg", "empfehlung": "Strom"}  # noqa: E731
+    now = 10000
+    # erst nach 30 Min.
+    n, ges = alarm.planen([a("m1", now - 600)], [], [g("m1")], {}, now)
+    assert n == [] and ges == {}
+    n, ges = alarm.planen([a("m1", now - 2000)], [], [g("m1")], {}, now)
+    assert len(n) == 1 and "m1" in n[0] and "ausfall:m1" in ges
+    n, ges = alarm.planen([a("m1", now - 2000)], [], [g("m1")], ges, now + 120)
+    assert n == []  # nicht doppelt
+    n, ges = alarm.planen([], [], [g("m1", "online")], ges, now + 240)
+    assert len(n) == 1 and n[0].startswith("✅") and ges == {}
+    # viele auf einmal -> eine Sammelnachricht
+    viele = [a(f"m{i}", now - 2000) for i in range(6)]
+    n, ges = alarm.planen(viele, [], [g(f"m{i}") for i in range(6)], {}, now)
+    assert len(n) == 1 and "Netzwerkstörung" in n[0] and len(ges) == 6
+    # darf-aus gesetzt (Ausfall verschwindet, Gerät offline): keine „wieder da“-Nachricht
+    n, ges = alarm.planen([], [], [g(f"m{i}") for i in range(6)], ges, now + 60)
+    assert n == [] and ges == {}

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+- Telegram (oder jeder andere HA-Dienst mit `message`) für schwerwiegende Meldungen: Option `telegram_dienst`, z. B. `rest_command.telegram_daniel` oder `telegram_bot.send_message`
+  - akute IP-Konflikte
+  - Ausfälle von überwachten Geräten, wenn sie 30 Minuten bestehen (geplante Abschaltungen nie)
+  - Netzwerkstörung: 5 oder mehr Geräte gleichzeitig weg = eine Sammelnachricht statt vieler einzelner
+  - „wieder da“ bzw. „Konflikt behoben“, wenn es sich erledigt hat
+- Button „Testnachricht schicken“ im Tab Empfehlungen
+
 ## 0.7.0
 - Pro Gerät einstellbar, ob ein Ausfall gemeldet wird: „Überwachen“, „Darf aus sein (Timer/Shelly)“, „Vorübergehend aus“ (1 Tag, 1 Woche oder bis es wieder da ist, danach automatisch wieder überwacht). Auswahl in der Geräteliste, im Gerätefenster und direkt an jeder Ausfallmeldung
 - Tagesrhythmus wird gelernt: Geht ein Gerät etwa zur selben Uhrzeit aus wie an einem Vortag (±1,5 Std.), ist das keine Störung. Gemeldet wird erst, wenn es nicht wie gewohnt zurückkommt

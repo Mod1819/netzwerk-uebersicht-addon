@@ -58,6 +58,15 @@ def sensoren_senden(stat: dict, konflikte: list[dict], naechste: dict, ausfaelle
     })
 
 
+def dienst_aufrufen(dienst: str, nachricht: str) -> bool:
+    """Beliebiger HA-Dienst mit Feld 'message', z. B. 'rest_command.telegram_daniel' oder 'telegram_bot.send_message'."""
+    dienst = (dienst or "").strip()
+    if "." not in dienst:
+        return False
+    domain, name = dienst.split(".", 1)
+    return _post(f"/services/{domain}/{name}", {"message": nachricht})
+
+
 def benachrichtigen(dienst: str, titel: str, text: str) -> None:
     """dienst z. B. 'notify.mobile_app_handy' oder nur 'mobile_app_handy'."""
     dienst = (dienst or "").strip()

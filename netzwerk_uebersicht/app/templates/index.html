@@ -478,12 +478,20 @@ function zeichneEmpfehlungen() {
   };
   $("#tab-empfehlungen").innerHTML =
     `<h3>Gerade ausgefallen (${aus.length})</h3><p class="meta">Geräte, die sonst fast immer da sind oder sich in festem Rhythmus melden, aber jetzt länger als üblich fehlen. Bewertet werden die letzten 7 Tage.</p>
+     <p class="meta">${daten.telegram ? `📨 Telegram ist an: akute IP-Konflikte, Ausfälle überwachter Geräte ab 30 Min. und Netzwerkstörungen (5+ Geräte auf einmal) kommen aufs Handy, dazu „wieder da“. <a class="link" id="tg-test">Testnachricht schicken</a> <span id="tg-erg"></span>`
+       : "📨 Telegram ist aus. Zum Einschalten in der Konfiguration des Add-ons <span class='mono'>telegram_dienst</span> eintragen, z. B. <span class='mono'>rest_command.telegram_daniel</span>."}</p>
      ${aus.length ? aus.map(ausfallKarte).join("") : '<div class="leer">Nichts ausgefallen. 👍</div>'}
      ${em.length ? "" : '<h3>Empfehlungen</h3><div class="leer">Keine Empfehlungen, alles sauber eingerichtet. 👍</div>'}
      ${gruppe("umziehen", "Umziehen: feste IP außerhalb des automatischen Bereichs", "Diese Geräte haben ihre IP fest am Gerät eingestellt, mitten im Bereich, den die FRITZ!Box automatisch verteilt. Jedes bekommt eine eigene, noch nie benutzte Ziel-IP. Die Ziel-IPs sind dieselben wie im Tab Aufräumen.")}
      ${gruppe("reservieren", "In der FRITZ!Box reservieren", "Diese Geräte bekommen ihre IP automatisch, haben sie aber schon gewechselt oder schlafen regelmäßig. Mit einer Reservierung behalten sie ihre IP, und Home Assistant findet sie immer unter derselben Adresse.")}
      ${gruppe("pruefen", "In der FRITZ!Box nachsehen", "Hier ist unklar, ob die IP in der FRITZ!Box reserviert (gut) oder am Gerät eingetragen ist.")}`;
   erwBinden($("#tab-empfehlungen"));
+  const tg = $("#tg-test");
+  if (tg) tg.onclick = async () => {
+    $("#tg-erg").textContent = "schickt…";
+    try { const r = await (await fetch("api/telegram_test", { method: "POST" })).json(); $("#tg-erg").textContent = (r.ok ? "✅ " : "⚠️ ") + r.text; }
+    catch (e) { $("#tg-erg").textContent = "⚠️ Keine Antwort"; }
+  };
   $("#tab-empfehlungen").querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
   $("#tab-empfehlungen").querySelectorAll("[data-goto]").forEach((a) => a.onclick = () => $(`#tabs button[data-tab="${a.dataset.goto}"]`).click());
 }

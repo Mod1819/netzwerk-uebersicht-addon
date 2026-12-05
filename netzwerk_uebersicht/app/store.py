@@ -124,6 +124,16 @@ class Store:
             return [dict(r) for r in self.db.execute(
                 "SELECT start, ende FROM sessions WHERE mac=? AND ende >= ? ORDER BY start", (mac, seit))]
 
+    def meta_get(self, key: str, standard: str = "") -> str:
+        with self._lock:
+            r = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+            return r["value"] if r else standard
+
+    def meta_set(self, key: str, wert: str) -> None:
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, wert))
+            self.db.commit()
+
     def alle_sessions(self, seit: float) -> dict[str, list[dict]]:
         with self._lock:
             result: dict[str, list[dict]] = {}
