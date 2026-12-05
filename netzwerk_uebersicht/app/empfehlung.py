@@ -9,7 +9,7 @@ from netzplan import Netzplan
 
 FENSTER_S = 7 * 86400        # so weit zurück wird geschaut, wie oft ein Gerät normalerweise da ist
 MIN_BEOBACHTET_S = 3 * 3600  # erst ab so viel Beobachtung wird ein Gerät bewertet
-DAUERHAFT_AB = 0.8           # Anteil online, ab dem ein Gerät als „normalerweise immer da“ gilt
+DAUERHAFT_AB = 0.6           # Anteil online, ab dem ein Gerät als „normalerweise da“ gilt (nächtliche Pausen werden extra gelernt)
 WECHSEL_TAGE = 14
 
 
@@ -17,13 +17,51 @@ def _int(ip: str) -> int:
     return int(ipaddress.IPv4Address(ip))
 
 
+TOLERANZ_S = 90 * 60         # so weit darf die Uhrzeit beim Tagesrhythmus abweichen
+
+
 # ------------------------------------------------------------------- Ausfälle
-def ausfaelle(geraete: list[dict], anwesenheit: dict[str, float], now: float, offline_s: float) -> list[dict]:
+def erwartet_aus(g: dict, sessions: list[dict], now: float) -> dict | None:
+    """Ist es normal, dass das Gerät gerade weg ist? Von Hand eingestellt oder als Tagesrhythmus gelernt."""
+    erw = g.get("erwartung") or ""
+    if erw == "darf_aus":
+        return {"art": "darf_aus", "text": "darf ausgeschaltet sein (von dir eingestellt)"}
+    if erw == "pause":
+        bis = g.get("pause_bis")
+        if bis is None:
+            return {"art": "pause", "text": "vorübergehend aus, bis es wieder da ist (von dir eingestellt)"}
+        if now < bis:
+            return {"art": "pause", "bis": bis, "text": "vorübergehend aus (von dir eingestellt)"}
+    last = g.get("last_seen")
+    if g["status"] == "online" or last is None or len(sessions) < 2:
+        return None
+    # Tagesrhythmus: An einem Vortag ging es etwa zur selben Uhrzeit aus und war danach eine Weile weg
+    for a, b in zip(sessions, sessions[1:]):
+        aus, zurueck = a["ende"], b["start"]
+        pause = zurueck - aus
+        if pause < 3600 or zurueck > last or last - aus < 20 * 3600:
+            continue
+        d = (last - aus) % 86400
+        tage = round((last - aus) / 86400)
+        bis = max(zurueck + tage * 86400, last + 3600) + TOLERANZ_S  # sonst um diese Uhrzeit wieder da
+        if (d <= TOLERANZ_S or d >= 86400 - TOLERANZ_S) and now <= bis:
+            return {"art": "tagesrhythmus", "aus": aus, "zurueck": zurueck, "bis": bis,
+                    "text": "geht um diese Uhrzeit normalerweise aus (gelernt)"}
+    return None
+
+
+def ausfaelle(geraete: list[dict], anwesenheit: dict[str, float], now: float, offline_s: float,
+              sessions: dict[str, list[dict]] | None = None) -> list[dict]:
     """Geräte, die normalerweise da sind (immer oder in festem Rhythmus), jetzt aber länger als üblich fehlen."""
     result = []
     online_nach_ip = {g["last_ip"]: g for g in geraete if g["status"] == "online" and g.get("last_ip")}
     for g in geraete:
         if g.get("ignored") or g["zufalls_mac"] or g["status"] not in ("offline", "schlafend"):
+            continue
+        if "erwartet_aus" in g:
+            if g["erwartet_aus"]:
+                continue
+        elif erwartet_aus(g, (sessions or {}).get(g["mac"], []), now):
             continue
         last, first = g.get("last_seen"), g.get("first_seen")
         if last is None or first is None:
@@ -37,7 +75,7 @@ def ausfaelle(geraete: list[dict], anwesenheit: dict[str, float], now: float, of
         if anteil >= DAUERHAFT_AB:
             if weg < max(offline_s, 15 * 60):
                 continue
-            art, normal = "dauerhaft", f"Normalerweise ist es fast immer erreichbar ({round(anteil * 100)} % der Zeit)."
+            art, normal = "dauerhaft", f"Normalerweise ist es meistens erreichbar ({round(anteil * 100)} % der Zeit)."
         elif g.get("wiederkehrend") and rhythmus:
             if weg < max(2 * rhythmus, rhythmus + 3600, offline_s):
                 continue

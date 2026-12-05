@@ -84,7 +84,8 @@ class Store:
         # Spalten, die nach 0.1.0 dazugekommen sind
         vorhanden = {r["name"] for r in self.db.execute("PRAGMA table_info(devices)")}
         for spalte, typ in (("fritz_active", "INTEGER DEFAULT 0"), ("arp_last", "REAL"),
-                            ("ip_modus", "TEXT DEFAULT ''"), ("ip_modus_ts", "REAL"), ("shelly_gen", "INTEGER")):
+                            ("ip_modus", "TEXT DEFAULT ''"), ("ip_modus_ts", "REAL"), ("shelly_gen", "INTEGER"),
+                            ("erwartung", "TEXT DEFAULT ''"), ("pause_bis", "REAL")):
             if spalte not in vorhanden:
                 self.db.execute(f"ALTER TABLE devices ADD COLUMN {spalte} {typ}")
         self.db.commit()
@@ -99,10 +100,18 @@ class Store:
             r = self.db.execute("SELECT * FROM devices WHERE mac=?", (mac,)).fetchone()
             return dict(r) if r else None
 
-    def set_device(self, mac: str, custom_name: str | None = None, ignored: bool | None = None) -> bool:
+    def set_device(self, mac: str, custom_name: str | None = None, ignored: bool | None = None,
+                   erwartung: str | None = None, pause_bis: float | None = None) -> bool:
+        """erwartung: '' = überwachen, 'darf_aus' = darf ausgeschaltet sein, 'pause' = vorübergehend aus
+        (bis pause_bis oder, wenn None, bis es wieder online ist)."""
         with self._lock:
             if not self.device(mac):
                 return False
+            if erwartung is not None:
+                if erwartung not in ("", "darf_aus", "pause"):
+                    return False
+                self.db.execute("UPDATE devices SET erwartung=?, pause_bis=? WHERE mac=?",
+                                (erwartung, pause_bis if erwartung == "pause" else None, mac))
             if custom_name is not None:
                 self.db.execute("UPDATE devices SET custom_name=? WHERE mac=?", (custom_name.strip()[:80], mac))
             if ignored is not None:
@@ -114,6 +123,13 @@ class Store:
         with self._lock:
             return [dict(r) for r in self.db.execute(
                 "SELECT start, ende FROM sessions WHERE mac=? AND ende >= ? ORDER BY start", (mac, seit))]
+
+    def alle_sessions(self, seit: float) -> dict[str, list[dict]]:
+        with self._lock:
+            result: dict[str, list[dict]] = {}
+            for r in self.db.execute("SELECT mac, start, ende FROM sessions WHERE ende >= ? ORDER BY start", (seit,)):
+                result.setdefault(r["mac"], []).append({"start": r["start"], "ende": r["ende"]})
+            return result
 
     def anwesenheit(self, seit: float) -> dict[str, float]:
         """Sekunden online pro MAC seit einem Zeitpunkt (aus den Sitzungen)."""
@@ -168,6 +184,9 @@ class Store:
                     upd["fritz_active"] = 1 if b.fritz_online else 0
                 if "arp" in b.quellen:
                     upd["arp_last"] = now
+                if b.online and alt["erwartung"] == "pause" and alt["pause_bis"] is None and (
+                        alt["last_seen"] is None or now - alt["last_seen"] > offline_nach_s):
+                    upd["erwartung"] = ""  # „vorübergehend aus, bis es wieder da ist“: es ist wieder da
 
                 if b.ip and alt["last_ip"] and len(b.alle_ips) > 1 and alt["last_ip"] in b.alle_ips:
                     b.ip = alt["last_ip"]  # Gerät antwortet für mehrere IPs: bei der bisherigen bleiben

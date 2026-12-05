@@ -22,7 +22,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.6.1"
+VERSION = "0.7.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -215,6 +215,9 @@ class Waechter:
         o = self.opts
         geraete = [analyse.geraete_status(d, now, o["offline_nach_min"] * 60, o["verschwunden_nach_tage"] * 86400)
                    for d in self.store.devices()]
+        sessions = self.store.alle_sessions(now - empfehlung.FENSTER_S)
+        for g in geraete:
+            g["erwartet_aus"] = empfehlung.erwartet_aus(g, sessions.get(g["mac"], []), now)
         konflikte = analyse.konflikte(geraete, plan, self.arp_doppelt)
         raster = analyse.ip_raster(geraete, self.store.ip_history(), plan, konflikte)
         vorschlag = analyse.dhcp_vorschlag(geraete, plan)
@@ -377,7 +380,10 @@ def app_bauen(waechter: Waechter) -> Flask:
     @app.post("/api/geraet/<mac>")
     def geraet(mac: str):
         daten = request.get_json(silent=True) or {}
-        ok = waechter.store.set_device(mac.lower(), daten.get("custom_name"), daten.get("ignored"))
+        erw, bis = daten.get("erwartung"), None
+        if erw == "pause" and daten.get("pause_tage"):
+            bis = time.time() + float(daten["pause_tage"]) * 86400
+        ok = waechter.store.set_device(mac.lower(), daten.get("custom_name"), daten.get("ignored"), erw, bis)
         if not ok:
             abort(404)
         waechter.ansicht_neu()

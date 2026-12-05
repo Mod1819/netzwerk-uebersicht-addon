@@ -106,3 +106,50 @@ def test_manuelle_geraete_bekommen_verschiedene_ziel_ips():
     ziele = [e["ziel_ip"] for e in em]
     assert ziele == ["192.168.0.150", "192.168.0.151", "192.168.0.152"]
     assert all(x["params"].get("ziel") in ziele for x in schritte if x["typ"] == "anleitung")
+
+
+def _dauerhaft(s, mac, von, bis, ip="192.168.0.93"):
+    for t in range(von, bis, 120):
+        s.apply([Beobachtung(mac=mac, ip=ip, online=True, name="wled")], t, OFF)
+
+
+def test_darf_aus_und_pause_unterdruecken_ausfall():
+    p, s = plan(), Store(":memory:")
+    mac = "00:11:22:00:00:20"
+    _dauerhaft(s, mac, 0, 10 * H)
+    now = 11 * H
+    geraete, _, _ = auswerten(s, p, now)
+    assert len(empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF)) == 1
+    s.set_device(mac, erwartung="darf_aus")
+    geraete, _, _ = auswerten(s, p, now)
+    assert empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF) == []
+    s.set_device(mac, erwartung="pause", pause_bis=now + H)
+    geraete, _, _ = auswerten(s, p, now)
+    assert empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF) == []
+    geraete, _, _ = auswerten(s, p, now + 2 * H)  # Pause abgelaufen
+    assert len(empfehlung.ausfaelle(geraete, s.anwesenheit(0), now + 2 * H, OFF)) == 1
+
+
+def test_pause_bis_wieder_da_endet_von_selbst():
+    s = Store(":memory:")
+    mac = "00:11:22:00:00:21"
+    _dauerhaft(s, mac, 0, H)
+    s.set_device(mac, erwartung="pause")
+    s.apply([], 3 * H, OFF)
+    assert s.device(mac)["erwartung"] == "pause"
+    s.apply([Beobachtung(mac=mac, ip="192.168.0.93", online=True)], 4 * H, OFF)
+    assert s.device(mac)["erwartung"] == ""
+
+
+def test_tagesrhythmus_wird_gelernt():
+    p, s = plan(), Store(":memory:")
+    mac = "00:11:22:00:00:22"
+    tag = 86400
+    _dauerhaft(s, mac, 7 * H, 23 * H)              # Tag 1: 7–23 Uhr an
+    _dauerhaft(s, mac, tag + 7 * H, tag + 23 * H + 1800)  # Tag 2: geht 23:30 aus
+    for now, erwartet in ((tag + 23 * H + 3 * H, 0),     # 2:30 nachts: normal
+                          (tag + 24 * H + 9 * H, 1)):    # 9 Uhr morgens noch nicht zurück: Ausfall
+        geraete, _, _ = auswerten(s, p, now)
+        sess = s.alle_sessions(0)
+        aus = empfehlung.ausfaelle(geraete, s.anwesenheit(0), now, OFF, sess)
+        assert len(aus) == erwartet, now

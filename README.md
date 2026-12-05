@@ -19,7 +19,7 @@ mit IP-Historie und Rhythmus und zeigt dir alles in einer Seite in der HA-Seiten
   - zwei Geräte antworten gleichzeitig auf dieselbe IP
   - ein Gerät benutzt die IP eines schlafenden Geräts
   - ein Gerät hat eine feste IP mitten im DHCP-Bereich der FRITZ!Box (die häufigste Ursache)
-- ⛔ **Ausfall-Überwachung** – meldet Geräte, die sonst fast immer da sind (oder sich im festen Rhythmus melden), aber jetzt länger als üblich fehlen, mit „seit wann“ und Grund
+- ⛔ **Ausfall-Überwachung** – meldet Geräte, die sonst fast immer da sind (oder sich im festen Rhythmus melden), aber jetzt länger als üblich fehlen, mit „seit wann“ und Grund. Geräte mit Zeitschaltung werden erkannt (Tagesrhythmus) oder pro Gerät auf „darf aus sein“ / „vorübergehend aus“ gestellt
 - 💡 **Empfehlungen pro Gerät** – konkrete Ziel-IP zum Umziehen, welche Geräte in der FRITZ!Box reserviert werden sollten, was zu prüfen ist
 - 🗺️ **IP-Plan** – Bereiche für feste IPs, Reservierungen und DHCP-Pool, mit „nächste freie IP“
 - 📡 **Sensoren in HA** und **Push-Benachrichtigung** bei neuen Konflikten

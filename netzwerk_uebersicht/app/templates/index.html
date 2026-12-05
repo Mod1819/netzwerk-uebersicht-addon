@@ -69,6 +69,7 @@ dialog ul.diag { padding-left: 18px; } dialog ul.diag li { margin: 4px 0; }
 .kachel.online { background: var(--online); color: #fff; border-color: transparent; }
 .kachel.schlafend { background: var(--schlafend); color: #fff; border-color: transparent; }
 .kachel.offline { background: var(--offline); color: #fff; border-color: transparent; }
+.kachel.geplant { background: repeating-linear-gradient(45deg, var(--offline) 0 5px, transparent 5px 9px); border-color: var(--offline); }
 .kachel.risiko { background: var(--warn); color: #fff; border-color: transparent; }
 .kachel.konflikt { background: var(--konflikt); color: #fff; border-color: transparent; animation: puls 1.6s infinite; }
 .kachel.frei_benutzt { background: var(--frei); }
@@ -105,6 +106,8 @@ td.mono, .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .warnung .tun b { display: block; font-size: 12px; color: var(--muted); }
 .vorschlag { border-left: 4px solid var(--schlafend); }
 .warnung.ausfall { border-left-color: var(--konflikt); }
+.erw { font: inherit; font-size: 12px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; }
+.tag.geplant { border-color: var(--schlafend); color: var(--schlafend); }
 .ziel { font-family: ui-monospace, Menlo, monospace; font-weight: 700; white-space: nowrap; }
 .leer { color: var(--muted); padding: 20px 0; }
 .plan dt { color: var(--muted); font-size: 12px; margin-top: 10px; }
@@ -143,7 +146,7 @@ const $ = (s) => document.querySelector(s);
 let daten = null, gewaehlt = null, sortierung = { feld: "ip", auf: true };
 const filter = { text: "", status: "", verbindung: "" };
 
-const STATUS_TEXT = { online: "online", schlafend: "schlafend", offline: "offline", verschwunden: "verschwunden",
+const STATUS_TEXT = { online: "online", schlafend: "schlafend", offline: "offline", geplant: "aus (geplant)", verschwunden: "verschwunden",
   konflikt: "akuter Konflikt", risiko: "Risiko (noch kein Streit)", frei_benutzt: "frei (schon benutzt)", nie_benutzt: "nie benutzt" };
 const ZONE_TEXT = { statisch: "liegt in deinem Bereich für feste IPs", reserviert: "liegt in deinem Bereich für Reservierungen", dhcp: "liegt im automatischen Bereich der FRITZ!Box (DHCP)", router: "Router" };
 const QUELLE_TEXT = { dhcp: "automatisch (DHCP)", static: "fest" };
@@ -236,6 +239,7 @@ function zeichneRaster() {
     const leg = [["online", "online"], ["schlafend", "schlafend"], ["offline", "offline, IP belegt"], ["konflikt", "akuter Konflikt"], ["warn", "Risiko"],
       ["frei", "frei (schon benutzt)"], ["nie", "nie benutzt"]]
       .map(([c, t]) => `<span><i style="background:var(--${c})"></i>${t}</span>`).join("") +
+      `<span><i style="background:repeating-linear-gradient(45deg, var(--offline) 0 3px, transparent 3px 6px)"></i>aus (geplant)</span>` +
       `<span><i style="border-bottom:3px solid var(--z-statisch)"></i>Bereich feste IPs</span>` +
       `<span><i style="border-bottom:3px solid var(--z-reserviert)"></i>Bereich Reservierungen</span>` +
       `<span><i style="border-bottom:3px solid var(--z-dhcp)"></i>DHCP-Pool</span><span><b>F</b> = feste IP</span>`;
@@ -324,6 +328,7 @@ async function zeigeGeraet(mac) {
       <button onclick="this.closest('dialog').close()">Schließen</button></div>
     <div class="inhalt">
       <ul class="diag">${info.diagnose.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+      <p>Ausfall melden? ${erwSelect(g)} ${erwTag(g)}</p>
       ${(daten.ausfaelle || []).filter((x) => x.mac === g.mac).map(ausfallKarte).join("")}
       ${(daten.konflikte || []).filter((x) => x.mac === g.mac || (x.other_mac || "").includes(g.mac)).map(warnKarte).join("")}
       ${g.empfehlung ? empfKarte(g.empfehlung) : ""}
@@ -346,6 +351,7 @@ async function zeigeGeraet(mac) {
       ${info.events.length ? info.events.slice(0, 20).map((e) => `<div class="event ${e.active ? "" : "erledigt"}"><span class="pill ${e.severity}">${e.severity}</span>
         <span class="zeit">${new Date(e.ts * 1000).toLocaleString("de-DE")}</span><div>${esc(e.text)}</div></div>`).join("") : '<div class="leer">Keine Ereignisse.</div>'}
     </div>`;
+  erwBinden(dlg);
 }
 
 function zeichneGeraete() {
@@ -353,7 +359,7 @@ function zeichneGeraete() {
   const t = filter.text.toLowerCase();
   liste = liste.filter((g) =>
     (!t || [g.anzeigename, g.mac, g.last_ip, g.vendor, g.name].join(" ").toLowerCase().includes(t)) &&
-    (!filter.status || g.status === filter.status || (filter.status === "wiederkehrend" && g.wiederkehrend)) &&
+    (!filter.status || g.status === filter.status || (filter.status === "wiederkehrend" && g.wiederkehrend) || (filter.status === "geplant aus" && g.erwartet_aus)) &&
     (!filter.verbindung || g.interface === filter.verbindung));
   const f = sortierung.feld, dir = sortierung.auf ? 1 : -1;
   const wert = (g) => f === "ip" ? ipNum(g.last_ip) : f === "last_seen" ? (g.last_seen || 0) : String(g[f] || "").toLowerCase();
@@ -362,20 +368,21 @@ function zeichneGeraete() {
     ["address_source", "Vergabe"], ["last_seen", "Zuletzt gesehen"], ["mac", "MAC"]];
   $("#tab-geraete").innerHTML = `<div class="filter">
       <input id="f-text" placeholder="Suchen…" value="${esc(filter.text)}">
-      <select id="f-status"><option value="">Alle Status</option>${["online", "schlafend", "wiederkehrend", "offline", "verschwunden"]
+      <select id="f-status"><option value="">Alle Status</option>${["online", "schlafend", "wiederkehrend", "offline", "geplant aus", "verschwunden"]
         .map((s) => `<option ${filter.status === s ? "selected" : ""}>${s}</option>`).join("")}</select>
       <select id="f-verb"><option value="">WLAN und LAN</option><option value="wlan" ${filter.verbindung === "wlan" ? "selected" : ""}>nur WLAN</option>
         <option value="lan" ${filter.verbindung === "lan" ? "selected" : ""}>nur LAN</option></select>
       <span class="meta">${liste.length} Geräte</span></div>
-    <div class="tabelle-wrap"><table><thead><tr>${kopf.map(([k, n]) => `<th data-feld="${k}">${n}${sortierung.feld === k ? (sortierung.auf ? " ▲" : " ▼") : ""}</th>`).join("")}<th></th></tr></thead>
+    <div class="tabelle-wrap"><table><thead><tr>${kopf.map(([k, n]) => `<th data-feld="${k}">${n}${sortierung.feld === k ? (sortierung.auf ? " ▲" : " ▼") : ""}</th>`).join("")}<th>Ausfall melden?</th><th></th></tr></thead>
     <tbody>${liste.map((g) => `<tr${g.ignored ? ' style="opacity:.5"' : ""}>
-      <td><a class="link" data-detail="${g.mac}"><b>${esc(g.anzeigename)}</b></a>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}${g.empfehlung ? `<span class="tag" title="${esc(g.empfehlung.wie)}">→ ${esc(g.empfehlung.ziel_ip || (g.empfehlung.aktion === "pruefen" ? "prüfen" : "DHCP"))}</span>` : ""}</td>
+      <td><a class="link" data-detail="${g.mac}"><b>${esc(g.anzeigename)}</b></a>${g.wiederkehrend ? `<span class="tag">wiederkehrend · ca. alle ${dauer(g.rhythmus_s)}</span>` : ""}${g.zufalls_mac ? '<span class="tag">private MAC</span>' : ""}${g.ignored ? '<span class="tag">ignoriert</span>' : ""}${erwTag(g)}${g.empfehlung ? `<span class="tag" title="${esc(g.empfehlung.wie)}">→ ${esc(g.empfehlung.ziel_ip || (g.empfehlung.aktion === "pruefen" ? "prüfen" : "DHCP"))}</span>` : ""}</td>
       <td class="mono">${esc(g.last_ip) || "–"}</td>
       <td><span class="pill ${g.status}">${g.status}</span></td>
       <td>${g.interface === "wlan" ? "WLAN" : g.interface === "lan" ? "LAN" : "–"}</td>
       <td>${QUELLE_TEXT[g.address_source] || "–"}</td>
       <td>${vorZeit(g.last_seen)}</td>
       <td class="mono">${g.mac}</td>
+      <td>${erwSelect(g)}</td>
       <td><a class="link" data-name="${g.mac}">Name</a> · <a class="link" data-ign="${g.mac}">${g.ignored ? "beachten" : "ignorieren"}</a></td>
     </tr>`).join("")}</tbody></table></div>`;
   const ti = $("#f-text");
@@ -385,6 +392,7 @@ function zeichneGeraete() {
   $("#tab-geraete").querySelectorAll("th[data-feld]").forEach((th) => th.onclick = () => {
     sortierung = { feld: th.dataset.feld, auf: sortierung.feld === th.dataset.feld ? !sortierung.auf : true }; zeichneGeraete();
   });
+  erwBinden($("#tab-geraete"));
   $("#tab-geraete").querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
   $("#tab-geraete").querySelectorAll("[data-name]").forEach((a) => a.onclick = async () => {
     const g = geraetNach()[a.dataset.name];
@@ -421,10 +429,37 @@ function zeichneWarnungen() {
      <h3>Verlauf</h3>${alt.length ? alt.map(karte).join("") : '<div class="leer">Noch nichts passiert.</div>'}`;
 }
 
+function erwWert(g) {
+  if (g.erwartung === "darf_aus") return "darf_aus";
+  if (g.erwartung === "pause") return g.pause_bis ? "pause_" + (g.pause_bis - Date.now() / 1000 > 2 * 86400 ? 7 : 1) : "pause";
+  return "";
+}
+function erwSelect(g) {
+  const w = erwWert(g);
+  const opt = [["", "Überwachen"], ["darf_aus", "Darf aus sein (Timer/Shelly)"], ["pause_1", "Vorübergehend aus: 1 Tag"],
+    ["pause_7", "Vorübergehend aus: 1 Woche"], ["pause", "Aus, bis es wieder da ist"]];
+  return `<select class="erw" data-erw="${g.mac}" title="Soll das Add-on melden, wenn dieses Gerät ausfällt?">${opt.map(([v, t]) => `<option value="${v}" ${v === w ? "selected" : ""}>${t}</option>`).join("")}</select>`;
+}
+function erwTag(g) {
+  const e = g.erwartet_aus;
+  if (!e) return "";
+  const uhr = (t) => new Date(t * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  const txt = e.art === "darf_aus" ? "darf aus sein" : e.art === "pause" ? (e.bis ? `pausiert bis ${new Date(e.bis * 1000).toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" })}` : "pausiert bis es wieder da ist")
+    : `Tagesrhythmus: aus ca. ${uhr(e.aus)}, zurück ca. ${uhr(e.zurueck)}`;
+  return `<span class="tag geplant" title="${esc(e.text)}">${esc(txt)}</span>`;
+}
+function erwBinden(root) {
+  root.querySelectorAll("[data-erw]").forEach((el) => el.onchange = async () => {
+    const v = el.value, body = v.startsWith("pause_") ? { erwartung: "pause", pause_tage: +v.split("_")[1] } : { erwartung: v };
+    await speichern(el.dataset.erw, body);
+    if ($("#geraet-dialog").open) zeigeGeraet(el.dataset.erw);
+  });
+}
 const AKTION_TEXT = { umziehen: "Umziehen", reservieren: "Reservieren", pruefen: "Prüfen" };
 function ausfallKarte(a) {
   return `<div class="warnung ausfall"><h4>⛔ ${esc(a.titel)} <span class="meta">seit ${new Date(a.seit * 1000).toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" })} (${dauer(Date.now() / 1000 - a.seit)})</span></h4>
-    <div>${esc(a.text)}</div>${a.empfehlung ? `<div class="tun"><b>Was tun?</b>${esc(a.empfehlung)}</div>` : ""}</div>`;
+    <div>${esc(a.text)}</div>${a.empfehlung ? `<div class="tun"><b>Was tun?</b>${esc(a.empfehlung)}</div>` : ""}
+    <p class="meta">Ist das normal, weil es per Timer oder Shelly abgeschaltet wird? ${erwSelect(geraetNach()[a.mac] || { mac: a.mac })}</p></div>`;
 }
 function empfKarte(e) {
   return `<div class="warnung vorschlag"><h4>💡 Empfehlung: ${esc(e.titel)}</h4><div>${esc(e.grund)}</div>
@@ -448,6 +483,7 @@ function zeichneEmpfehlungen() {
      ${gruppe("umziehen", "Umziehen: feste IP außerhalb des automatischen Bereichs", "Diese Geräte haben ihre IP fest am Gerät eingestellt, mitten im Bereich, den die FRITZ!Box automatisch verteilt. Jedes bekommt eine eigene, noch nie benutzte Ziel-IP. Die Ziel-IPs sind dieselben wie im Tab Aufräumen.")}
      ${gruppe("reservieren", "In der FRITZ!Box reservieren", "Diese Geräte bekommen ihre IP automatisch, haben sie aber schon gewechselt oder schlafen regelmäßig. Mit einer Reservierung behalten sie ihre IP, und Home Assistant findet sie immer unter derselben Adresse.")}
      ${gruppe("pruefen", "In der FRITZ!Box nachsehen", "Hier ist unklar, ob die IP in der FRITZ!Box reserviert (gut) oder am Gerät eingetragen ist.")}`;
+  erwBinden($("#tab-empfehlungen"));
   $("#tab-empfehlungen").querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
   $("#tab-empfehlungen").querySelectorAll("[data-goto]").forEach((a) => a.onclick = () => $(`#tabs button[data-tab="${a.dataset.goto}"]`).click());
 }

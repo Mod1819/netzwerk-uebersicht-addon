@@ -204,7 +204,7 @@ def ip_raster(geraete: list[dict], historie: list[dict], plan: Netzplan, aktive_
         elif ip in risiko_ips:
             status = "risiko"
         elif haupt and haupt["status"] in ("online", "schlafend", "offline"):
-            status = haupt["status"]
+            status = "geplant" if haupt["status"] != "online" and haupt.get("erwartet_aus") else haupt["status"]
         elif ip in benutzt or haupt:
             status = "frei_benutzt"
         else:
@@ -213,7 +213,7 @@ def ip_raster(geraete: list[dict], historie: list[dict], plan: Netzplan, aktive_
             "ip": ip,
             "status": status,
             "zone": plan.zone(ip),
-            "quelle": (haupt or {}).get("address_source", "") if status in ("online", "schlafend", "offline", "konflikt", "risiko") else "",
+            "quelle": (haupt or {}).get("address_source", "") if status in ("online", "schlafend", "offline", "geplant", "konflikt", "risiko") else "",
             "geraete": [g["mac"] for g in liste],
         })
     return raster

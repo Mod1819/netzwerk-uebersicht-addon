@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+- Pro Gerät einstellbar, ob ein Ausfall gemeldet wird: „Überwachen“, „Darf aus sein (Timer/Shelly)“, „Vorübergehend aus“ (1 Tag, 1 Woche oder bis es wieder da ist, danach automatisch wieder überwacht). Auswahl in der Geräteliste, im Gerätefenster und direkt an jeder Ausfallmeldung
+- Tagesrhythmus wird gelernt: Geht ein Gerät etwa zur selben Uhrzeit aus wie an einem Vortag (±1,5 Std.), ist das keine Störung. Gemeldet wird erst, wenn es nicht wie gewohnt zurückkommt
+- Geplant ausgeschaltete Geräte erscheinen im IP-Raster schraffiert als „aus (geplant)“; ihre IP gilt weiter als belegt
+- Ausfall-Überwachung greift jetzt auch bei Geräten, die nur meistens (ab 60 %) an sind
+
 ## 0.6.1
 - Reservierungs-Empfehlung schlägt keine IP mehr vor, die bei einem anderen (auch schlafenden) Gerät vermutlich fest eingetragen ist
 - Ausfälle werden schon nach 3 Stunden Beobachtung bewertet (vorher 6)
