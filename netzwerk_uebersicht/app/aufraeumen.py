@@ -107,7 +107,7 @@ def schritte(geraete: list[dict], plan: Netzplan, raster: list[dict], vorschlag:
             continue
         name = anzeigename(g)
         art = fest_art(g)
-        if art == "reserviert" or g.get("ignored"):
+        if art == "reserviert" or g.get("ignored") or g.get("altlast"):
             continue
         if art == "am_geraet" and ist_shelly(g) and (g.get("shelly_gen") or 0) >= 2 and g["status"] == "online" and ziele:
             neu = ziele.pop(0)

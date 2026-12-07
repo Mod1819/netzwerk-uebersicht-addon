@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 
 from analyse import FRITZ_TIPP, _dauer, anzeigename, fest_art
+from aufraeumen import ist_shelly
 from netzplan import Netzplan
 
 FENSTER_S = 7 * 86400        # so weit zurück wird geschaut, wie oft ein Gerät normalerweise da ist
@@ -140,7 +141,12 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
             wie = (f"Am Gerät (Weboberfläche/App von {name}) die feste IP auf {ziel} ändern. Router/Gateway und DNS: "
                    f"{plan.router}, Netzmaske {plan.netz.netmask}." if ziel else
                    f"Am Gerät auf „automatisch/DHCP“ stellen und in der FRITZ!Box reservieren. {FRITZ_TIPP}")
-            if ziel:
+            if ziel and ist_shelly(g) and (g.get("shelly_gen") or 1) < 2:
+                wie = (f"Im Browser http://{ip} öffnen → „Internet & Security“ → „WiFi Mode – Client“ → "
+                       f"„Set static IP address“: IP {ziel}, Netmask {plan.netz.netmask}, Gateway {plan.router}, "
+                       f"DNS {plan.router} → „Save“. Danach ist {name} unter http://{ziel} erreichbar. "
+                       f"Die Shelly-Integration in Home Assistant findet es von selbst wieder.")
+            elif ziel:
                 wie += f" Oder: am Gerät auf DHCP stellen und in der FRITZ!Box reservieren. {FRITZ_TIPP}"
             if g["status"] != "online":
                 wie = f"Sobald {name} wieder erreichbar ist: " + wie[0].lower() + wie[1:]
@@ -168,7 +174,7 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
              and (k["zone"] == "reserviert" or plan.im_dhcp_pool(k["ip"]))]
     freie.sort(key=lambda ip: (plan.zone(ip) != "reserviert", _int(ip)))
     for g in sorted(geraete, key=lambda x: _int(x["last_ip"]) if x.get("last_ip") else 0):
-        if g["mac"] in erledigt or g.get("ignored") or g["zufalls_mac"] or g["status"] == "verschwunden":
+        if g["mac"] in erledigt or g.get("ignored") or g["zufalls_mac"] or g.get("altlast"):
             continue
         if fest_art(g) or g.get("address_source") == "static" or g.get("last_seen") is None:
             continue
@@ -181,8 +187,10 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
             gruende.append(f"sitzt auf {g['last_ip']}, die bei einem anderen Gerät (vermutlich) fest eingetragen ist")
         if g.get("wiederkehrend") and not gruende:
             gruende.append("schläft regelmäßig und kann dabei seine IP verlieren")
+        dringend = bool(gruende)
         if not gruende:
-            continue
+            gruende.append("bekommt seine IP bisher automatisch. Mit Reservierung behält es sie immer, "
+                           "auch nach Stromausfall oder langer Pause")
         name, ip = anzeigename(g), g.get("last_ip", "")
         eigene = ip and (g["status"] == "online" or ip not in online_ips)
         if ip and eigene and ip not in fest_belegt and plan.enthaelt(ip):
@@ -195,10 +203,26 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
             wie = (f"{grund_ip}. In der FRITZ!Box bei {name} auf den Stift tippen, als IPv4-Adresse {ziel} eintragen und "
                    f"„immer die gleiche IPv4-Adresse zuweisen“ anhaken. Danach {name} einmal neu verbinden."
                    if ziel else f"{grund_ip}. In der FRITZ!Box eine freie IP für {name} reservieren. {FRITZ_TIPP}")
-        result.append(_e(g, "reservieren", ziel, f"{name}: IP {ziel or ''} in der FRITZ!Box reservieren".replace("  ", " "),
-                         wie, False, None, "Es " + " und ".join(gruende) + "."))
-    rang = {"umziehen": 0, "reservieren": 1, "pruefen": 2}
-    result.sort(key=lambda x: (rang[x["aktion"]], _int(x["ip"]) if x["ip"] else 0))
+        e = _e(g, "reservieren", ziel, f"{name}: IP {ziel or ''} in der FRITZ!Box reservieren".replace("  ", " "),
+               wie, False, None, "Es " + " und ".join(gruende) + ".")
+        e["dringend"] = dringend
+        result.append(e)
+
+    # 3) Alte Einträge: nie gesehen, lange weg oder Handys mit privater MAC
+    for g in geraete:
+        if g["mac"] in erledigt or g.get("ignored") or not g.get("altlast"):
+            continue
+        if g["zufalls_mac"]:
+            grund = "Handy/Tablet mit privater WLAN-Adresse, die sich regelmäßig ändert. Der alte Eintrag ist nur noch Ballast."
+        elif g.get("last_seen") is None:
+            grund = "Das Add-on hat es noch nie gesehen, die FRITZ!Box kennt es nur von früher."
+        else:
+            grund = f"Seit {_dauer(now - g['last_seen'])} nicht mehr im Netz."
+        result.append(_e(g, "altlast", None, f"{anzeigename(g)} ({g.get('last_ip') or 'ohne IP'})",
+                         "In der Übersicht ausblenden. In der FRITZ!Box kannst du den Eintrag unter Heimnetz → Netzwerk "
+                         "→ Netzwerkverbindungen löschen (Mülleimer beim Gerät).", False, None, grund))
+    rang = {"umziehen": 0, "reservieren": 1, "pruefen": 2, "altlast": 3}
+    result.sort(key=lambda x: (rang[x["aktion"]], not x.get("dringend", True), _int(x["ip"]) if x["ip"] else 0))
     return result
 
 

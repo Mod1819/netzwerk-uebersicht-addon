@@ -85,7 +85,7 @@ class Store:
         vorhanden = {r["name"] for r in self.db.execute("PRAGMA table_info(devices)")}
         for spalte, typ in (("fritz_active", "INTEGER DEFAULT 0"), ("arp_last", "REAL"),
                             ("ip_modus", "TEXT DEFAULT ''"), ("ip_modus_ts", "REAL"), ("shelly_gen", "INTEGER"),
-                            ("erwartung", "TEXT DEFAULT ''"), ("pause_bis", "REAL")):
+                            ("erwartung", "TEXT DEFAULT ''"), ("pause_bis", "REAL"), ("ip_bestaetigt", "TEXT DEFAULT ''")):
             if spalte not in vorhanden:
                 self.db.execute(f"ALTER TABLE devices ADD COLUMN {spalte} {typ}")
         self.db.commit()
@@ -101,12 +101,17 @@ class Store:
             return dict(r) if r else None
 
     def set_device(self, mac: str, custom_name: str | None = None, ignored: bool | None = None,
-                   erwartung: str | None = None, pause_bis: float | None = None) -> bool:
+                   erwartung: str | None = None, pause_bis: float | None = None,
+                   ip_bestaetigt: str | None = None) -> bool:
         """erwartung: '' = überwachen, 'darf_aus' = darf ausgeschaltet sein, 'pause' = vorübergehend aus
         (bis pause_bis oder, wenn None, bis es wieder online ist)."""
         with self._lock:
             if not self.device(mac):
                 return False
+            if ip_bestaetigt is not None:
+                if ip_bestaetigt not in ("", "reserviert", "am_geraet"):
+                    return False
+                self.db.execute("UPDATE devices SET ip_bestaetigt=? WHERE mac=?", (ip_bestaetigt, mac))
             if erwartung is not None:
                 if erwartung not in ("", "darf_aus", "pause"):
                     return False
@@ -185,6 +190,9 @@ class Store:
                         })
 
                 upd: dict = {}
+                if (b.address_source == "static" and alt["address_source"] == "dhcp" and b.ip == alt["last_ip"]
+                        and alt["ip_modus"] != "static" and not alt["ip_bestaetigt"]):
+                    upd["ip_bestaetigt"] = "reserviert"  # FRITZ!Box: dhcp -> fest bei gleicher IP = Reservierung angehakt
                 for feld in ("name", "vendor", "interface", "address_source"):
                     wert = getattr(b, feld)
                     if wert:

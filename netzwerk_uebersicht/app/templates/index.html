@@ -127,7 +127,7 @@ a.link { color: var(--schlafend); cursor: pointer; text-decoration: underline; }
   <nav id="tabs">
     <button data-tab="raster" class="aktiv">IP-Raster</button>
     <button data-tab="geraete">Geräte</button>
-    <button data-tab="empfehlungen">Empfehlungen</button>
+    <button data-tab="empfehlungen">Aufräumplan</button>
     <button data-tab="warnungen">Warnungen</button>
     <button data-tab="plan">IP-Plan</button>
     <button data-tab="aufraeumen">Aufräumen</button>
@@ -420,13 +420,24 @@ function zeichneWarnungen() {
     <span class="zeit">${new Date(e.ts * 1000).toLocaleString("de-DE")}${e.resolved_ts ? ` · erledigt ${vorZeit(e.resolved_ts)}` : ""}</span>
     <div>${esc(e.text)}</div></div>`;
   $("#tab-warnungen").innerHTML =
-    `<h3>Akute Konflikte (${akut.length})</h3><p class="meta">Hier streiten sich wirklich Geräte um eine IP oder werden es tun, sobald ein schlafendes Gerät aufwacht.</p>
+    `<h3>Gerade ausgefallen (${(daten.ausfaelle || []).length})</h3><p class="meta">Geräte, die sonst da sind (oder sich in festem Rhythmus melden), aber jetzt länger als üblich fehlen.</p>
+     <p class="meta">${daten.telegram ? `📨 Telegram ist an. <a class="link" id="tg-test">Testnachricht schicken</a> <span id="tg-erg"></span>`
+       : "📨 Telegram ist aus. Zum Einschalten in der Konfiguration des Add-ons <span class='mono'>telegram_dienst</span> eintragen, z. B. <span class='mono'>rest_command.telegram_daniel</span>."}</p>
+     ${(daten.ausfaelle || []).length ? daten.ausfaelle.map(ausfallKarte).join("") : '<div class="leer">Nichts ausgefallen. 👍</div>'}
+     <h3>Akute Konflikte (${akut.length})</h3><p class="meta">Hier streiten sich wirklich Geräte um eine IP oder werden es tun, sobald ein schlafendes Gerät aufwacht.</p>
      ${akut.length ? akut.map(warnKarte).join("") : '<div class="leer">Keine akuten Konflikte. 👍</div>'}
      <h3>Risiken (${risiko.length})</h3><p class="meta">Noch kein Streit, aber so eingerichtet, dass es irgendwann knallen kann. Jede Karte sagt, was zu tun ist.</p>
      ${risiko.length ? risiko.map(warnKarte).join("") : '<div class="leer">Keine Risiken.</div>'}
      <h3>Bitte prüfen (${pruefen.length})</h3><p class="meta">Die FRITZ!Box meldet hier eine feste IP, sagt aber nicht, ob sie in der FRITZ!Box reserviert ist (dann alles gut) oder am Gerät eingetragen. Bei Shellys sieht das Add-on selbst nach, bei diesen Geräten geht das nicht.</p>
      ${pruefen.length ? pruefen.map(warnKarte).join("") : '<div class="leer">Nichts zu prüfen.</div>'}
      <h3>Verlauf</h3>${alt.length ? alt.map(karte).join("") : '<div class="leer">Noch nichts passiert.</div>'}`;
+  erwBinden($("#tab-warnungen"));
+  const tg = $("#tg-test");
+  if (tg) tg.onclick = async () => {
+    $("#tg-erg").textContent = "schickt…";
+    try { const r = await (await fetch("api/telegram_test", { method: "POST" })).json(); $("#tg-erg").textContent = (r.ok ? "✅ " : "⚠️ ") + r.text; }
+    catch (e) { $("#tg-erg").textContent = "⚠️ Keine Antwort"; }
+  };
 }
 
 function erwWert(g) {
@@ -466,35 +477,51 @@ function empfKarte(e) {
     <div class="tun"><b>So geht's</b>${esc(e.wie)}</div></div>`;
 }
 function zeichneEmpfehlungen() {
-  const aus = daten.ausfaelle || [], em = daten.empfehlungen || [];
-  const gruppe = (aktion, titel, erkl) => {
-    const l = em.filter((e) => e.aktion === aktion);
-    if (!l.length) return "";
-    return `<h3>${titel} (${l.length})</h3><p class="meta">${erkl}</p><div class="tabelle-wrap"><table><thead><tr><th>Gerät</th><th>Jetzt</th><th>Ziel</th><th>So geht's</th></tr></thead><tbody>
+  const em = daten.empfehlungen || [], st = daten.statistik || {};
+  const akut = (daten.konflikte || []).filter((k) => k.severity === "hoch");
+  const knopf = (e) => e.aktion === "reservieren" ? `<button data-best="${e.mac}" data-wert="reserviert">✓ Erledigt</button>`
+    : e.aktion === "pruefen" ? `<button data-best="${e.mac}" data-wert="reserviert">Ist reserviert ✓</button> <button data-best="${e.mac}" data-wert="am_geraet">Ist am Gerät fest</button>`
+    : e.auto ? '<a class="link" data-goto="aufraeumen">Automatisch im Tab Aufräumen</a>' : '<span class="meta">hakt sich selbst ab, sobald es unter der neuen IP auftaucht</span>';
+  const tabelle = (l, zielSpalte = true) => `<div class="tabelle-wrap"><table><thead><tr><th>Gerät</th><th>Jetzt</th>${zielSpalte ? "<th>Ziel</th>" : ""}<th>So geht's</th><th></th></tr></thead><tbody>
       ${l.map((e) => `<tr><td><a class="link" data-detail="${e.mac}"><b>${esc(e.name)}</b></a><br><span class="pill ${e.status}">${e.status}</span></td>
-        <td class="mono">${esc(e.ip) || "–"}</td><td class="ziel">${e.ziel_ip ? "→ " + esc(e.ziel_ip) : aktion === "pruefen" ? "–" : "DHCP"}</td>
-        <td>${esc(e.wie)}${e.auto ? ' <a class="link" data-goto="aufraeumen">Zum Aufräumen</a>' : ""}<br><span class="meta">${esc(e.grund)}</span></td></tr>`).join("")}
+        <td class="mono">${esc(e.ip) || "–"}</td>${zielSpalte ? `<td class="ziel">${e.ziel_ip ? "→ " + esc(e.ziel_ip) : e.aktion === "pruefen" ? "–" : "DHCP"}</td>` : ""}
+        <td>${esc(e.wie)}<br><span class="meta">${esc(e.grund)}</span></td><td>${knopf(e)}</td></tr>`).join("")}
       </tbody></table></div>`;
+  const nach = (a) => em.filter((e) => e.aktion === a);
+  const umz = nach("umziehen"), resD = nach("reservieren").filter((e) => e.dringend), resR = nach("reservieren").filter((e) => !e.dringend),
+    pr = nach("pruefen"), alt = nach("altlast");
+  const proz = st.fest_gesamt ? Math.round(100 * st.fest_ok / st.fest_gesamt) : 0;
+  let n = 0;
+  const schritt = (titel, anz, erkl, inhalt) => anz ? `<h3>Schritt ${++n}: ${titel} (${anz})</h3><p class="meta">${erkl}</p>${inhalt}` : "";
+  $("#tab-empfehlungen").innerHTML = `
+    <div class="detail"><b>Ziel:</b> Jedes Gerät, das dauerhaft zu Hause ist, hat eine feste IP. Am besten per Reservierung in der FRITZ!Box
+      („immer die gleiche IPv4-Adresse“), dann muss man am Gerät nichts einstellen. Geräte mit fest am Gerät eingetragener IP ziehen in den Bereich
+      ${(daten.plan && daten.plan.statisch[0] ? daten.plan.statisch[0].join(" – ") : "für feste IPs")}, den die FRITZ!Box nie automatisch vergibt.
+      <div class="zeitleiste" style="height:14px;margin-top:10px"><i style="left:0;width:${proz}%"></i></div>
+      <b>${st.fest_ok || 0} von ${st.fest_gesamt || 0} Geräten haben eine sichere feste IP (${proz} %).</b>
+      <span class="meta">Erledigtes verschwindet von selbst oder per Klick auf „Erledigt“. Arbeite von oben nach unten.</span></div>
+    ${schritt("Akute Konflikte lösen", akut.length, "Hier streiten sich gerade zwei Geräte um eine IP. Das zuerst.", akut.map(warnKarte).join(""))}
+    ${schritt("Feste IPs am Gerät umziehen", umz.length, "Diese Geräte haben die IP selbst fest eingestellt, mitten im automatischen Bereich. Jedes hat seine eigene Ziel-IP, die noch nie benutzt wurde.", tabelle(umz))}
+    ${schritt("Wichtige Geräte in der FRITZ!Box reservieren", resD.length, "Diese Geräte haben schon die IP gewechselt, schlafen regelmäßig oder sitzen auf einer fremden festen IP. " + esc(FRITZ_TIPP_JS), tabelle(resD))}
+    ${schritt("Unklare feste IPs klären", pr.length, "Die FRITZ!Box meldet hier „fest“. Schau in der FRITZ!Box beim Gerät nach, ob „immer die gleiche IPv4-Adresse“ angehakt ist, und sag es dem Add-on per Knopf.", tabelle(pr, false))}
+    ${schritt("Restliche Geräte reservieren", resR.length, "Alles andere, was dauerhaft zu Hause ist. Nicht dringend, aber danach kann kein Gerät mehr seine IP verlieren. Beim Reservieren einfach die aktuelle IP behalten.",
+      `<details><summary>${resR.length} Geräte anzeigen</summary>${tabelle(resR)}</details>`)}
+    ${schritt("Alte Einträge aufräumen", alt.length, "Geräte, die die FRITZ!Box noch kennt, die aber lange nicht mehr da waren, oder Handys mit privater WLAN-Adresse. Sie verfälschen nur die Übersicht.",
+      `<p><button id="alt-weg">Alle ${alt.length} in der Übersicht ausblenden</button> <span class="meta">In der FRITZ!Box: Heimnetz → Netzwerk → Netzwerkverbindungen → „Nicht verbundene Geräte entfernen“ bzw. Mülleimer beim Gerät.</span></p>
+       <details><summary>Liste anzeigen</summary>${tabelle(alt, false)}</details>`)}
+    ${n ? "" : '<div class="leer">Alles aufgeräumt. 👍</div>'}`;
+  const root = $("#tab-empfehlungen");
+  root.querySelectorAll("[data-best]").forEach((b) => b.onclick = async () => { b.disabled = true; await speichern(b.dataset.best, { ip_bestaetigt: b.dataset.wert }); });
+  const aw = $("#alt-weg");
+  if (aw) aw.onclick = async () => {
+    if (!confirm(`${alt.length} alte Einträge in der Übersicht ausblenden? (In der Geräteliste jederzeit wieder einblendbar.)`)) return;
+    await fetch("api/ausblenden", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ macs: alt.map((e) => e.mac) }) });
+    await laden();
   };
-  $("#tab-empfehlungen").innerHTML =
-    `<h3>Gerade ausgefallen (${aus.length})</h3><p class="meta">Geräte, die sonst fast immer da sind oder sich in festem Rhythmus melden, aber jetzt länger als üblich fehlen. Bewertet werden die letzten 7 Tage.</p>
-     <p class="meta">${daten.telegram ? `📨 Telegram ist an: akute IP-Konflikte, Ausfälle überwachter Geräte ab 30 Min. und Netzwerkstörungen (5+ Geräte auf einmal) kommen aufs Handy, dazu „wieder da“. <a class="link" id="tg-test">Testnachricht schicken</a> <span id="tg-erg"></span>`
-       : "📨 Telegram ist aus. Zum Einschalten in der Konfiguration des Add-ons <span class='mono'>telegram_dienst</span> eintragen, z. B. <span class='mono'>rest_command.telegram_daniel</span>."}</p>
-     ${aus.length ? aus.map(ausfallKarte).join("") : '<div class="leer">Nichts ausgefallen. 👍</div>'}
-     ${em.length ? "" : '<h3>Empfehlungen</h3><div class="leer">Keine Empfehlungen, alles sauber eingerichtet. 👍</div>'}
-     ${gruppe("umziehen", "Umziehen: feste IP außerhalb des automatischen Bereichs", "Diese Geräte haben ihre IP fest am Gerät eingestellt, mitten im Bereich, den die FRITZ!Box automatisch verteilt. Jedes bekommt eine eigene, noch nie benutzte Ziel-IP. Die Ziel-IPs sind dieselben wie im Tab Aufräumen.")}
-     ${gruppe("reservieren", "In der FRITZ!Box reservieren", "Diese Geräte bekommen ihre IP automatisch, haben sie aber schon gewechselt oder schlafen regelmäßig. Mit einer Reservierung behalten sie ihre IP, und Home Assistant findet sie immer unter derselben Adresse.")}
-     ${gruppe("pruefen", "In der FRITZ!Box nachsehen", "Hier ist unklar, ob die IP in der FRITZ!Box reserviert (gut) oder am Gerät eingetragen ist.")}`;
-  erwBinden($("#tab-empfehlungen"));
-  const tg = $("#tg-test");
-  if (tg) tg.onclick = async () => {
-    $("#tg-erg").textContent = "schickt…";
-    try { const r = await (await fetch("api/telegram_test", { method: "POST" })).json(); $("#tg-erg").textContent = (r.ok ? "✅ " : "⚠️ ") + r.text; }
-    catch (e) { $("#tg-erg").textContent = "⚠️ Keine Antwort"; }
-  };
-  $("#tab-empfehlungen").querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
-  $("#tab-empfehlungen").querySelectorAll("[data-goto]").forEach((a) => a.onclick = () => $(`#tabs button[data-tab="${a.dataset.goto}"]`).click());
+  root.querySelectorAll("[data-detail]").forEach((a) => a.onclick = () => zeigeGeraet(a.dataset.detail));
+  root.querySelectorAll("[data-goto]").forEach((a) => a.onclick = () => $(`#tabs button[data-tab="${a.dataset.goto}"]`).click());
 }
+const FRITZ_TIPP_JS = "FRITZ!Box: Heimnetz → Netzwerk → Netzwerkverbindungen → beim Gerät auf den Stift → „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken → Übernehmen. Danach hier auf „Erledigt“ tippen (das Add-on merkt es meist auch selbst).";
 
 function vorschlagHtml() {
   const v = daten.dhcp_vorschlag;

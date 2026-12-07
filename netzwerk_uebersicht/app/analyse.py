@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from netzplan import Netzplan, ist_zufalls_mac
 
+ALTLAST_S = 14 * 86400
 WIEDERKEHREND_AB = 2  # so oft muss ein Gerät nach Offline-Zeit zurückgekommen sein
 
 
@@ -14,8 +15,10 @@ def anzeigename(d: dict) -> str:
 def fest_art(g: dict) -> str:
     """'reserviert' (in der FRITZ!Box, sauber), 'am_geraet' (am Gerät eingetragen), 'unklar' oder ''."""
     modus = g.get("ip_modus") or ""
-    if modus == "static":
+    if modus == "static" or g.get("ip_bestaetigt") == "am_geraet":
         return "am_geraet"
+    if g.get("ip_bestaetigt") == "reserviert":
+        return "reserviert"
     if g.get("address_source") == "static":
         return "reserviert" if modus == "dhcp" else "unklar"
     return ""
@@ -44,11 +47,25 @@ def geraete_status(d: dict, now: float, offline_nach_s: float, verschwunden_nach
         "rhythmus_s": rhythmus,
         "zufalls_mac": ist_zufalls_mac(d["mac"]),
         "fest_art": fest_art(d),
+        # alter FRITZ!Box-Eintrag: nie gesehen, seit 14 Tagen weg oder ein Handy mit wechselnder privater MAC
+        "altlast": last is None or now - last > ALTLAST_S or (ist_zufalls_mac(d["mac"]) and status != "online"),
     }
 
 
 FRITZ_TIPP = ("In der FRITZ!Box unter Heimnetz → Netzwerk → Netzwerkverbindungen beim Gerät auf den Stift "
               "tippen und „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken.")
+
+
+def _doppelt_tipp(beteiligte: list[dict], ip: str) -> str:
+    fest = [g for g in beteiligte if fest_art(g) in ("am_geraet", "unklar") or g.get("address_source") == "static"]
+    auto = [g for g in beteiligte if g not in fest]
+    if fest and auto:
+        f, a = anzeigename(fest[0]), ", ".join(anzeigename(g) for g in auto)
+        return (f"{f} hat {ip} vermutlich fest am Gerät eingetragen, {a} hat dieselbe IP automatisch von der FRITZ!Box "
+                f"bekommen. Sofort-Hilfe: {a} in der FRITZ!Box eine andere IP reservieren (Vorschlag im Tab Aufräumplan) "
+                f"und neu starten. Dauerhaft: {f} auf seine Ziel-IP im Bereich für feste IPs umziehen (ebenfalls im Aufräumplan).")
+    return ("Bei einem der Geräte ist die IP vermutlich fest am Gerät eingetragen. Stell es auf automatisch (DHCP) um "
+            "und reserviere die IP stattdessen in der FRITZ!Box. " + FRITZ_TIPP)
 
 
 def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) -> list[dict]:
@@ -69,8 +86,7 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
             "titel": "Zwei Geräte haben gerade dieselbe IP",
             "text": f"IP-Konflikt: {ip} wird gerade von mehreren Geräten gleichzeitig benutzt ({namen}). "
                     f"Mindestens eines davon ist deshalb nicht richtig erreichbar.",
-            "empfehlung": "Bei einem der Geräte ist die IP vermutlich fest am Gerät eingetragen. Stell es auf "
-                          "automatisch (DHCP) um und reserviere die IP stattdessen in der FRITZ!Box. " + FRITZ_TIPP,
+            "empfehlung": _doppelt_tipp([nach_mac[m] for m in sorted(macs) if m in nach_mac], ip),
         })
 
     online_nach_ip = {g["last_ip"]: g for g in aktiv if g["status"] == "online" and g.get("last_ip")}
@@ -115,6 +131,8 @@ def konflikte(geraete: list[dict], plan: Netzplan, arp_doppelt: dict[str, set]) 
     # C) Feste IP im DHCP-Bereich: am Gerät eingetragen = Risiko, unklar = bitte prüfen, reserviert = sauber
     for g in aktiv:
         art = g.get("fest_art") or fest_art(g)
+        if g.get("altlast") and art != "am_geraet":
+            continue
         if art not in ("am_geraet", "unklar") or not g.get("last_ip") or not plan.im_dhcp_pool(g["last_ip"]) \
                 or g["last_ip"] == plan.router or g["status"] == "verschwunden":
             continue

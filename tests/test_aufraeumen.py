@@ -42,7 +42,7 @@ def test_schritte_planen():
     assert ipaddress.IPv4Address(shelly["params"]["neu"]) >= ipaddress.IPv4Address(v["fest_von"])
     assert shelly["params"]["neu"] != "192.168.0.200"           # belegte IP wird nicht vergeben
     assert next(x for x in st if x["id"] == "manuell:aa:00:00:00:03:01")["art"] == "manuell"   # kein Shelly
-    assert "offline" in next(x for x in st if x["id"] == "manuell:e8:68:e7:00:00:31")["aenderung"]
+    assert not any("e8:68:e7:00:00:31" in x["id"] for x in st)   # nie gesehen: alter Eintrag, kein Schritt
     assert not any("e8:68:e7:00:00:99" in x["id"] for x in st)   # liegt schon im neuen festen Bereich
 
 

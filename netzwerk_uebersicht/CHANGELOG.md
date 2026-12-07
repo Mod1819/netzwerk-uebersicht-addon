@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+- Neuer Tab „Aufräumplan“ (statt „Empfehlungen“): nummerierte Schritte mit Fortschrittsbalken „X von Y Geräten haben eine sichere feste IP“
+  1. Akute Konflikte, 2. feste IPs am Gerät umziehen (mit Klick-Anleitung für Gen1-Shellys), 3. wichtige Geräte reservieren,
+  4. unklare feste IPs per Knopf klären („Ist reserviert“ / „Ist am Gerät fest“), 5. restliche Geräte reservieren, 6. alte Einträge ausblenden
+- Reservierungen in der FRITZ!Box werden erkannt (Gerät wechselt bei gleicher IP von DHCP auf „fest“) oder per „Erledigt“ bestätigt
+- Doppelt belegte IP: das Gerät mit der eingetragenen IP wird erkannt, die Warnung sagt konkret, wer was tun muss
+- Alte FRITZ!Box-Einträge (nie gesehen, 14 Tage weg, Handys mit privater MAC) erzeugen keine Warnungen mehr
+- Ausfälle und Telegram-Test stehen jetzt im Tab Warnungen
+
 ## 0.8.0
 - Telegram (oder jeder andere HA-Dienst mit `message`) für schwerwiegende Meldungen: Option `telegram_dienst`, z. B. `rest_command.telegram_daniel` oder `telegram_bot.send_message`
   - akute IP-Konflikte

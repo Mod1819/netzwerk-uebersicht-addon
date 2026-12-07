@@ -23,7 +23,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -180,6 +180,7 @@ class Waechter:
         self.arp_ok = len(arp) > 1
         self._geraete_fragen(now)
         self.arp_doppelt = scanner.arp_doppelte(arp)
+        self._doppelt_lernen()
         ansicht = self._auswerten(plan, now)
         neu = self.store.sync_events(ansicht["konflikte"] + ansicht["ausfaelle"], now)
         self._melden(neu)
@@ -195,6 +196,19 @@ class Waechter:
         log.info("Durchlauf: %d online, %d schlafend, %d freie IPs, %d Konflikte",
                  ansicht["statistik"]["online"], ansicht["statistik"]["schlafend"],
                  ansicht["statistik"]["ips_frei"], ansicht["statistik"]["konflikte"])
+
+    def _doppelt_lernen(self) -> None:
+        """Antworten ein „unklares“ Gerät und eines mit automatischer IP auf dieselbe IP, ist die IP beim
+        unklaren Gerät am Gerät eingetragen (eine FRITZ!Box-Reservierung würde die FRITZ!Box nicht doppelt vergeben)."""
+        geraete = {d["mac"]: d for d in self.store.devices()}
+        for ip, macs in self.arp_doppelt.items():
+            gruppe = [geraete[m] for m in macs if m in geraete]
+            if not any(g.get("address_source") == "dhcp" for g in gruppe):
+                continue
+            for g in gruppe:
+                if analyse.fest_art(g) == "unklar" and g.get("last_ip") == ip:
+                    self.store.set_device(g["mac"], ip_bestaetigt="am_geraet")
+                    log.info("%s: IP %s ist am Gerät fest eingetragen (Doppelbelegung)", analyse.anzeigename(g), ip)
 
     def _geraete_fragen(self, now: float) -> None:
         """Shellys selbst nach ihrer IP-Einstellung fragen (höchstens alle 6 Stunden pro Gerät)."""
@@ -234,7 +248,11 @@ class Waechter:
             g["empfehlung"] = nach_mac.get(g["mac"])
         stat = analyse.statistik(geraete, raster, konflikte)
         stat["ausfaelle"] = len(ausfaelle)
-        stat["empfehlungen"] = len(empf)
+        stat["empfehlungen"] = sum(1 for e in empf if e["aktion"] != "altlast")
+        relevant = [g for g in geraete if not g.get("altlast") and not g["zufalls_mac"] and not g.get("ignored")]
+        stat["fest_gesamt"] = len(relevant)
+        stat["fest_ok"] = sum(1 for g in relevant if g["fest_art"] == "reserviert" or (
+            g["fest_art"] == "am_geraet" and g.get("last_ip") and not plan.im_dhcp_pool(g["last_ip"])))
         return {
             "geraete": geraete,
             "konflikte": konflikte,
@@ -407,11 +425,19 @@ def app_bauen(waechter: Waechter) -> Flask:
         erw, bis = daten.get("erwartung"), None
         if erw == "pause" and daten.get("pause_tage"):
             bis = time.time() + float(daten["pause_tage"]) * 86400
-        ok = waechter.store.set_device(mac.lower(), daten.get("custom_name"), daten.get("ignored"), erw, bis)
+        ok = waechter.store.set_device(mac.lower(), daten.get("custom_name"), daten.get("ignored"), erw, bis,
+                                       daten.get("ip_bestaetigt"))
         if not ok:
             abort(404)
         waechter.ansicht_neu()
         return jsonify({"ok": True})
+
+    @app.post("/api/ausblenden")
+    def ausblenden():
+        macs = (request.get_json(silent=True) or {}).get("macs") or []
+        n = sum(1 for m in macs[:500] if waechter.store.set_device(str(m).lower(), ignored=True))
+        waechter.ansicht_neu()
+        return jsonify({"ok": True, "anzahl": n})
 
     @app.post("/api/aufraeumen")
     def aufraeumen_schritt():

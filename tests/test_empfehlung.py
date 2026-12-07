@@ -176,3 +176,23 @@ def test_telegram_planen():
     # darf-aus gesetzt (Ausfall verschwindet, Gerät offline): keine „wieder da“-Nachricht
     n, ges = alarm.planen([], [], [g(f"m{i}") for i in range(6)], ges, now + 60)
     assert n == [] and ges == {}
+
+
+def test_reservierung_wird_erkannt_und_altlasten():
+    p, s = plan(), Store(":memory:")
+    mac = "00:11:22:00:00:30"
+    s.apply([Beobachtung(mac=mac, ip="192.168.0.60", online=True, address_source="dhcp", name="Kamera")], 0, OFF)
+    s.apply([Beobachtung(mac="00:11:22:00:00:31", ip="192.168.0.61", online=False, address_source="static",
+                         name="alt", in_fritz=True)], 0, OFF)
+    geraete, raster, schritte = auswerten(s, p, 100)
+    em = {e["mac"]: e for e in empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 100)}
+    assert em[mac]["aktion"] == "reservieren" and not em[mac]["dringend"]
+    assert em["00:11:22:00:00:31"]["aktion"] == "altlast"
+    assert not any(k["kind"] == "pruefen" for k in analyse.konflikte(geraete, p, {}))
+    # Daniel hakt in der FRITZ!Box „immer gleiche IP“ an: FRITZ meldet jetzt static bei gleicher IP
+    s.apply([Beobachtung(mac=mac, ip="192.168.0.60", online=True, address_source="static", name="Kamera")], 200, OFF)
+    geraete, raster, schritte = auswerten(s, p, 200)
+    g = next(x for x in geraete if x["mac"] == mac)
+    assert g["fest_art"] == "reserviert"
+    em = {e["mac"]: e for e in empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 200)}
+    assert mac not in em
