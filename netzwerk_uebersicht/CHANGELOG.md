@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+- Vorgeschlagene Reservierungs-IPs werden gemerkt und keinem anderen Gerät mehr angeboten (die FRITZ!Box hält eine eingetragene Reservierung frei, auch wenn das Gerät sie noch nicht benutzt)
+- Neuer Link „IP ist belegt? Andere IP“ im Aufräumplan, falls die FRITZ!Box eine vorgeschlagene IP ablehnt
+
 ## 0.9.0
 - Neuer Tab „Aufräumplan“ (statt „Empfehlungen“): nummerierte Schritte mit Fortschrittsbalken „X von Y Geräten haben eine sichere feste IP“
   1. Akute Konflikte, 2. feste IPs am Gerät umziehen (mit Klick-Anleitung für Gen1-Shellys), 3. wichtige Geräte reservieren,

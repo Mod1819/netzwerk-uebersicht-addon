@@ -23,7 +23,7 @@ import scanner
 from netzplan import Netzplan, parse_bereich
 from store import Store
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 OPTIONS_PATH = os.environ.get("OPTIONS_PATH", "/data/options.json")
 DB_PATH = os.environ.get("DB_PATH", "/data/netzwerk.db")
 PORT = int(os.environ.get("PORT", "8471"))
@@ -242,7 +242,17 @@ class Waechter:
         # Ausfälle nur bewerten, wenn der ARP-Scan geklappt hat, sonst wäre plötzlich alles „weg“
         ausfaelle = empfehlung.ausfaelle(geraete, self.store.anwesenheit(now - empfehlung.FENSTER_S), now,
                                          o["offline_nach_min"] * 60) if self.arp_ok else self.ansicht.get("ausfaelle", [])
-        empf = empfehlung.empfehlungen(geraete, plan, raster, schritte, self.store.events(500), now)
+        try:
+            vorgemerkt = json.loads(self.store.meta_get("reservierung_vorgemerkt", "{}"))
+        except ValueError:
+            vorgemerkt = {}
+        try:  # IPs, die laut FRITZ!Box schon vergeben sind (vom Benutzer gemeldet)
+            for ip in json.loads(self.store.meta_get("ips_gesperrt", "[]")):
+                vorgemerkt.setdefault(f"gesperrt:{ip}", ip)
+        except ValueError:
+            pass
+        empf = empfehlung.empfehlungen(geraete, plan, raster, schritte, self.store.events(500), now, vorgemerkt)
+        self.store.meta_set("reservierung_vorgemerkt", json.dumps(vorgemerkt))
         nach_mac = {e["mac"]: e for e in empf}
         for g in geraete:
             g["empfehlung"] = nach_mac.get(g["mac"])
@@ -429,6 +439,25 @@ def app_bauen(waechter: Waechter) -> Flask:
                                        daten.get("ip_bestaetigt"))
         if not ok:
             abort(404)
+        waechter.ansicht_neu()
+        return jsonify({"ok": True})
+
+    @app.post("/api/ip_sperren")
+    def ip_sperren():
+        ip = str((request.get_json(silent=True) or {}).get("ip", ""))
+        try:
+            ipaddress.IPv4Address(ip)
+        except ValueError:
+            abort(400)
+        liste = json.loads(waechter.store.meta_get("ips_gesperrt", "[]") or "[]")
+        if ip not in liste:
+            liste.append(ip)
+        waechter.store.meta_set("ips_gesperrt", json.dumps(liste))
+        try:  # Vormerkung für dieses Ziel aufheben, damit das Gerät eine neue IP bekommt
+            vm = json.loads(waechter.store.meta_get("reservierung_vorgemerkt", "{}"))
+            waechter.store.meta_set("reservierung_vorgemerkt", json.dumps({m: i for m, i in vm.items() if i != ip}))
+        except ValueError:
+            pass
         waechter.ansicht_neu()
         return jsonify({"ok": True})
 

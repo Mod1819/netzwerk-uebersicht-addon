@@ -479,7 +479,7 @@ function empfKarte(e) {
 function zeichneEmpfehlungen() {
   const em = daten.empfehlungen || [], st = daten.statistik || {};
   const akut = (daten.konflikte || []).filter((k) => k.severity === "hoch");
-  const knopf = (e) => e.aktion === "reservieren" ? `<button data-best="${e.mac}" data-wert="reserviert">✓ Erledigt</button>`
+  const knopf = (e) => e.aktion === "reservieren" ? `<button data-best="${e.mac}" data-wert="reserviert">✓ Erledigt</button>${e.ziel_ip && e.ziel_ip !== e.ip ? `<br><a class="link" data-sperr="${esc(e.ziel_ip)}" title="Die FRITZ!Box sagt, ${esc(e.ziel_ip)} ist schon vergeben">${esc(e.ziel_ip)} ist belegt? Andere IP</a>` : ""}`
     : e.aktion === "pruefen" ? `<button data-best="${e.mac}" data-wert="reserviert">Ist reserviert ✓</button> <button data-best="${e.mac}" data-wert="am_geraet">Ist am Gerät fest</button>`
     : e.auto ? '<a class="link" data-goto="aufraeumen">Automatisch im Tab Aufräumen</a>' : '<span class="meta">hakt sich selbst ab, sobald es unter der neuen IP auftaucht</span>';
   const tabelle = (l, zielSpalte = true) => `<div class="tabelle-wrap"><table><thead><tr><th>Gerät</th><th>Jetzt</th>${zielSpalte ? "<th>Ziel</th>" : ""}<th>So geht's</th><th></th></tr></thead><tbody>
@@ -511,6 +511,10 @@ function zeichneEmpfehlungen() {
        <details><summary>Liste anzeigen</summary>${tabelle(alt, false)}</details>`)}
     ${n ? "" : '<div class="leer">Alles aufgeräumt. 👍</div>'}`;
   const root = $("#tab-empfehlungen");
+  root.querySelectorAll("[data-sperr]").forEach((a) => a.onclick = async () => {
+    await fetch("api/ip_sperren", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ip: a.dataset.sperr }) });
+    await laden();
+  });
   root.querySelectorAll("[data-best]").forEach((b) => b.onclick = async () => { b.disabled = true; await speichern(b.dataset.best, { ip_bestaetigt: b.dataset.wert }); });
   const aw = $("#alt-weg");
   if (aw) aw.onclick = async () => {

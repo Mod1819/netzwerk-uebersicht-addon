@@ -196,3 +196,18 @@ def test_reservierung_wird_erkannt_und_altlasten():
     assert g["fest_art"] == "reserviert"
     em = {e["mac"]: e for e in empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 200)}
     assert mac not in em
+
+
+def test_vorgeschlagene_reservierungs_ip_bleibt_gesperrt():
+    p, s = plan(), Store(":memory:")
+    # Shelly mit fester IP .40, zwei DHCP-Geräte, die auf fremden festen IPs sitzen würden
+    s.apply([Beobachtung(mac="00:11:22:00:00:40", ip="192.168.0.40", online=True, address_source="dhcp", name="Kamera")], 0, OFF)
+    s.apply([Beobachtung(mac="00:11:22:00:00:41", ip="192.168.0.40", online=False, address_source="static", name="Shelly")], 0, OFF)
+    s.set_device("00:11:22:00:00:41", ip_bestaetigt="am_geraet")
+    geraete, raster, schritte = auswerten(s, p, 10)
+    vm = {"00:11:22:00:00:99": "192.168.0.20"}   # früher einem anderen Gerät vorgeschlagen
+    em = {e["mac"]: e for e in empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 10, vm)}
+    ziel = em["00:11:22:00:00:40"]["ziel_ip"]
+    assert ziel and ziel != "192.168.0.20" and vm["00:11:22:00:00:40"] == ziel
+    em = {e["mac"]: e for e in empfehlung.empfehlungen(geraete, p, raster, schritte, s.events(500), 20, vm)}
+    assert em["00:11:22:00:00:40"]["ziel_ip"] == ziel   # stabil

@@ -119,7 +119,11 @@ def ausfaelle(geraete: list[dict], anwesenheit: dict[str, float], now: float, of
 
 # --------------------------------------------------------------- Empfehlungen
 def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schritte: list[dict],
-                 events: list[dict], now: float) -> list[dict]:
+                 events: list[dict], now: float, vorgemerkt: dict[str, str] | None = None) -> list[dict]:
+    """vorgemerkt: mac -> IP, die früher schon als Reservierungsziel vorgeschlagen wurde. Diese IPs bekommt kein
+    anderes Gerät, denn vielleicht ist die Reservierung in der FRITZ!Box schon eingetragen, das Gerät hat sie
+    aber noch nicht abgeholt (die FRITZ!Box meldet dann „IP schon vergeben“). Wird fortgeschrieben."""
+    vorgemerkt = vorgemerkt if vorgemerkt is not None else {}
     """Pro Gerät höchstens eine konkrete Empfehlung: umziehen (mit Ziel-IP), reservieren oder prüfen."""
     result: list[dict] = []
     erledigt: set[str] = set()
@@ -173,6 +177,8 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
     freie = [k["ip"] for k in raster if k["status"] == "nie_benutzt" and k["ip"] not in alle_ips
              and (k["zone"] == "reserviert" or plan.im_dhcp_pool(k["ip"]))]
     freie.sort(key=lambda ip: (plan.zone(ip) != "reserviert", _int(ip)))
+    gesperrt = set(vorgemerkt.values())
+    freie = [ip for ip in freie if ip not in gesperrt]
     for g in sorted(geraete, key=lambda x: _int(x["last_ip"]) if x.get("last_ip") else 0):
         if g["mac"] in erledigt or g.get("ignored") or g["zufalls_mac"] or g.get("altlast"):
             continue
@@ -197,7 +203,13 @@ def empfehlungen(geraete: list[dict], plan: Netzplan, raster: list[dict], schrit
             ziel = ip
             wie = f"In der FRITZ!Box bei {name} „Diesem Netzwerkgerät immer die gleiche IPv4-Adresse zuweisen“ anhaken. Es behält dann {ip}."
         else:
-            ziel = freie.pop(0) if freie else None
+            alt = vorgemerkt.get(g["mac"])
+            if alt and alt not in alle_ips - {ip}:
+                ziel = alt                      # bei der früher vorgeschlagenen IP bleiben
+            else:
+                ziel = freie.pop(0) if freie else None
+            if ziel:
+                vorgemerkt[g["mac"]] = ziel
             grund_ip = (f"{ip} ist bei einem anderen Gerät (vermutlich) fest eingetragen" if ip in fest_belegt
                         else f"{ip} benutzt gerade ein anderes Gerät")
             wie = (f"{grund_ip}. In der FRITZ!Box bei {name} auf den Stift tippen, als IPv4-Adresse {ziel} eintragen und "
